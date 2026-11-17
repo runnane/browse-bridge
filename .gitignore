@@ -1,3 +1,6 @@
 node_modules/
 .claude/worktrees/
 *.pristine
+# The tracker token lives here (env.RESPAWN_MCP_TOKEN); .mcp.json only names it.
+# Must be covered by this file, not by a machine-wide ignore.
+.claude/settings.local.json
