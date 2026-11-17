@@ -72,6 +72,7 @@ export function createTransport(cfg, { localEnv = process.env } = {}) {
       kind: 'local',
       browse: (args, opts = {}) => run(browsePath, args, { env: localEnv, ...opts }),
       script: (body, args = [], opts = {}) => run('bash', ['-s', '--', ...args], { input: body, env: localEnv, ...opts }),
+      closeMaster: async () => null,
     };
   }
   if (!cfg.host) throw new Error('No host configured');
@@ -79,13 +80,21 @@ export function createTransport(cfg, { localEnv = process.env } = {}) {
     kind: 'ssh',
     browse: (args, { controlDir = null, ...opts } = {}) => run('ssh', sshBrowseArgs(cfg, args, controlDir), opts),
     script: (body, args = [], { controlDir = null, ...opts } = {}) => run('ssh', sshScriptArgs(cfg, args, controlDir), { input: body, ...opts }),
+    /** Ask the multiplexing master (if any) to exit, so nothing outlives a disconnect. */
+    closeMaster: (controlDir) => (controlDir
+      // Same options as the calls that made it: %C hashes host, port and user, so a missing Port= misses the socket.
+      ? run('ssh', [...baseSshOptions(cfg), '-o', `ControlPath=${controlDir}/cm-%C`, '-O', 'exit', '--', cfg.host], { timeoutMs: 5000 })
+      : Promise.resolve(null)),
   };
 }
 
 function controlOpts(controlDir) {
-  return controlDir
-    ? ['-o', 'ControlMaster=auto', '-o', `ControlPath=${controlDir}/cm-%C`, '-o', 'ControlPersist=120']
-    : [];
+  // ClearAllForwardings: a LocalForward in the user's ~/.ssh/config for this host must not be
+  // attempted by every status poll (it would also collide with the tunnel's own port).
+  return [
+    '-o', 'ClearAllForwardings=yes',
+    ...(controlDir ? ['-o', 'ControlMaster=auto', '-o', `ControlPath=${controlDir}/cm-%C`, '-o', 'ControlPersist=120'] : []),
+  ];
 }
 
 /** argv for `ssh <host> <browse> <args…>`: the remote command is one string, every part quoted. */

@@ -21,8 +21,9 @@ export const OVERALL = Object.freeze({
   unknown: 'Unknown',
 });
 
-export function computeOverall({ configured, wanted, tunnel, status, warnings }) {
+export function computeOverall({ configured, wanted, tunnel, status, warnings, fault = null }) {
   if (!configured) return 'unconfigured';
+  if (fault) return 'error';
   if (!wanted) return 'stopped';
   if (tunnel === 'starting') return 'connecting';
   if (tunnel === 'retrying') return 'error';
@@ -55,6 +56,8 @@ export class Controller extends EventEmitter {
     this.warnings = [];
     this.pairing = null;
     this.busy = null;
+    /** A failure that stopped the connection outright (e.g. the local port is taken). */
+    this.fault = null;
     this.proxy = null;
     this.tunnel = null;
     this.pollTimer = null;
@@ -76,6 +79,7 @@ export class Controller extends EventEmitter {
       tunnel: this.tunnelState.state,
       status: this.status,
       warnings: this.warnings,
+      fault: this.fault,
     });
     return {
       overall,
@@ -101,6 +105,7 @@ export class Controller extends EventEmitter {
   async connect() {
     if (this.wanted || !this.configured) return;
     this.wanted = true;
+    this.fault = null;
     this.logger.info('app', `connecting to ${this.cfg.transport === 'local' ? 'local relay' : this.cfg.host}`);
     const target = this.cfg.transport === 'local' ? this.cfg.remotePort : this.cfg.innerPort;
     this.proxy = createCountingProxy({
@@ -114,7 +119,8 @@ export class Controller extends EventEmitter {
       this.logger.error('proxy', `cannot listen on 127.0.0.1:${this.cfg.localPort}: ${err.code || err.message}`);
       this.proxy = null;
       this.wanted = false;
-      this.tunnelState = { state: 'retrying', detail: `port ${this.cfg.localPort} is taken — is another copy running?` };
+      this.fault = `local port ${this.cfg.localPort} is in use — another copy, or a manual ssh -L on it?`;
+      this.tunnelState = { state: 'stopped', detail: this.fault };
       this.changed();
       return;
     }
@@ -135,7 +141,13 @@ export class Controller extends EventEmitter {
   }
 
   async disconnect() {
-    if (!this.wanted) return;
+    this.fault = null;
+    if (!this.wanted) {
+      // Setup or pairing may have opened a multiplexing master without a connection.
+      if (this.configured) await this.transport().closeMaster(this.controlDir);
+      this.changed();
+      return;
+    }
     this.wanted = false;
     clearTimeout(this.pollTimer);
     this.pollTimer = null;
@@ -143,6 +155,7 @@ export class Controller extends EventEmitter {
     this.tunnel = null;
     await this.proxy?.close();
     this.proxy = null;
+    if (this.configured) await this.transport().closeMaster(this.controlDir);
     this.tunnelState = { state: 'stopped', detail: '' };
     this.logger.info('app', 'disconnected');
     this.changed();

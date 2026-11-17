@@ -123,8 +123,9 @@ export class TunnelSupervisor extends EventEmitter {
   }
 
   async confirmUp(child) {
-    // ssh has no "forward ready" signal; poll the forward's local port.
-    for (let i = 0; i < 20 && this.child === child; i++) {
+    // ssh has no "forward ready" signal; poll the forward's local port for as long as this ssh lives
+    // (a slow login must not leave the state stuck at "unknown").
+    for (let i = 0; this.child === child; i++) {
       if (await probePort(this.cfg.innerPort, { timeoutMs: 500 })) {
         if (this.child !== child) return;
         this.failures = 0;
@@ -132,9 +133,9 @@ export class TunnelSupervisor extends EventEmitter {
         this.log('info', `tunnel up (ssh pid ${child.pid})`);
         return;
       }
-      await new Promise((r) => setTimeout(r, 500));
+      if (i === 20) this.setState('unknown', 'ssh is running but the forward port does not answer yet');
+      await new Promise((r) => setTimeout(r, i < 20 ? 500 : 2000));
     }
-    if (this.child === child) this.setState('unknown', 'ssh is running but the forward port does not answer');
   }
 
   onExit(code, signal, stderr) {

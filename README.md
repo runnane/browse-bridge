@@ -52,7 +52,7 @@ Requires Node ≥ 22, pnpm, and key-based ssh to the remote host (the app never
 prompts for a password — load your key into the agent or set `IdentityFile`).
 
 ```bash
-git clone <this repo> ~/dev/browse-bridge
+git clone <repo url> ~/dev/browse-bridge
 cd ~/dev/browse-bridge
 pnpm install
 bin/browse-bridge
@@ -67,6 +67,10 @@ On pnpm 10 the install skips Electron's download; `bin/browse-bridge`
 fetches it on first launch (one-off, ~100 MB).
 
 ## First run
+
+Use the **plain** host (e.g. `jon@dev004`), not an alias that carries a
+`LocalForward`, and stop any manual `ssh -L 19988` first — the app owns
+`localhost:19988` and reports "local port in use" otherwise.
 
 1. In the window, set **SSH host** (`jon@dev004` or an `~/.ssh/config` alias)
    and **Save**.
@@ -100,7 +104,7 @@ Agents on the remote use it through the `browse` MCP server
 
 ```bash
 pnpm gates                                    # syntax check + all tests
-BROWSE_BIN=~/.local/bin/browse pnpm test      # + integration test against real browse
+BROWSE_BIN=~/.local/bin/browse pnpm gates     # + integration tests against real browse (local, and ssh via a private sshd)
 BB_SMOKE_OUT=/tmp/bb bin/browse-bridge --ozone-platform=headless   # render the window headlessly → /tmp/bb.png/.json
 ```
 

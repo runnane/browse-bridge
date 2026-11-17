@@ -103,8 +103,15 @@ function notify(title, body) {
   if (Notification.isSupported()) new Notification({ title, body, silent: true }).show();
 }
 
+let lastTrayKey = null;
+
 function updateTray(snap) {
   if (!tray) return;
+  // Proxy events fire on every extension retry; rebuilding the menu that often replaces it under the cursor.
+  const t = snap.traffic;
+  const key = JSON.stringify([snap.overall, snap.busy, snap.warnings, snap.host, snap.tunnel.detail, t && [t.connectionsActive, Math.floor((t.bytesUp + t.bytesDown) / 65536)]]);
+  if (key === lastTrayKey) return;
+  lastTrayKey = key;
   tray.setImage(icon(snap.overall));
   const where = snap.host ? ` — ${snap.host}` : '';
   tray.setToolTip(`browse-bridge: ${snap.label}${where}${snap.busy ? ` (${snap.busy}…)` : ''}`);
@@ -140,7 +147,7 @@ function buildMenu(snap) {
       label: 'Start at login',
       type: 'checkbox',
       checked: isAutostartEnabled(),
-      click: (item) => { setAutostart(item.checked, launchArgv()); updateTray(ctl.snapshot()); },
+      click: (item) => { setAutostart(item.checked, launchArgv()); lastTrayKey = null; updateTray(ctl.snapshot()); },
     },
     { type: 'separator' },
     { label: 'Quit', click: () => quit() },

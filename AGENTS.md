@@ -8,4 +8,4 @@ Electron tray app; see README.md for what it does.
 - **The tray cannot be tested headlessly** (GTK needs a display). `BB_SMOKE_OUT` renders the window only.
 - **Never put a pairing code in a log** — `Logger` redacts `XXXX-XXXX`; a test pins it.
 - **Every ssh call is `BatchMode=yes`** — Electron has no tty, a prompt would hang for ever.
-- Not yet onboarded to the agent-tooling set: no `.agents/repo.json`, because it has no tracker project yet.
+- **`test/ssh.test.js` starts a private sshd** on 127.0.0.1:39922 (throwaway keys and HOME; relay 39978, proxy 39980–39981 — test files run in parallel, so ports never overlap) to cover the ssh transport; it stops sshd and the relay by pid.

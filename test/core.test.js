@@ -11,7 +11,7 @@ import { shQuote, shQuotePath, createTransport, sshBrowseArgs, sshScriptArgs } f
 import { createCountingProxy, probePort } from '../src/core/proxy.js';
 import { TunnelSupervisor, backoffMs, tunnelArgs } from '../src/core/tunnel.js';
 import { parsePairOutput, parseSetupOutput, summarizeStatus, verifySetup, endpointPort } from '../src/core/browse.js';
-import { computeOverall } from '../src/core/controller.js';
+import { computeOverall, Controller } from '../src/core/controller.js';
 
 test('config: rejects an ssh destination that ssh would read as an option', () => {
   assert.throws(() => normalizeConfig({ host: '-oProxyCommand=evil' }), /not a valid ssh destination/);
@@ -63,6 +63,21 @@ test('exec: ssh transport passes BatchMode, "--" before the host, and one quoted
   const s = sshScriptArgs(cfg, ['$HOME/.local/bin/browse', '0.1.3']);
   assert.equal(s.at(-1), `bash -s -- '$HOME/.local/bin/browse' 0.1.3`, 'the path reaches the script literally; the script expands it');
   assert.ok(!s.some((x) => x.startsWith('ControlPath')), 'no multiplexing unless asked');
+  for (const argv of [a, s]) assert.ok(argv.includes('ClearAllForwardings=yes'), 'a command call never runs the user\'s LocalForward');
+});
+
+test('controller: a taken local port is an error state with a reason, not "Stopped"', async () => {
+  const blocker = net.createServer();
+  await new Promise((r) => blocker.listen(0, '127.0.0.1', r));
+  const port = blocker.address().port;
+  const ctl = new Controller({ config: normalizeConfig({ transport: 'local', localPort: port, innerPort: port + 1 }), logger: new Logger() });
+  await ctl.connect();
+  const snap = ctl.snapshot();
+  assert.equal(snap.overall, 'error');
+  assert.match(snap.tunnel.detail, new RegExp(`local port ${port} is in use`));
+  await ctl.disconnect();
+  assert.equal(ctl.snapshot().overall, 'stopped', 'disconnect clears the fault');
+  blocker.close();
 });
 
 test('proxy: counts bytes both ways and logs open/close per connection', async () => {
@@ -221,6 +236,7 @@ test('overall state: every unknown input lands on unknown, not connected', () =>
   const base = { configured: true, wanted: true, tunnel: 'up', warnings: [] };
   assert.equal(computeOverall({ ...base, configured: false }), 'unconfigured');
   assert.equal(computeOverall({ ...base, wanted: false }), 'stopped');
+  assert.equal(computeOverall({ ...base, wanted: false, fault: 'port taken' }), 'error');
   assert.equal(computeOverall({ ...base, tunnel: 'retrying' }), 'error');
   assert.equal(computeOverall({ ...base, tunnel: 'unknown', status: summarizeStatus(STATUS_UP) }), 'unknown');
   assert.equal(computeOverall({ ...base, status: null }), 'unknown');
