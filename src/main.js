@@ -1,0 +1,221 @@
+import { app, BrowserWindow, Menu, Notification, Tray, clipboard, ipcMain, nativeImage, shell } from 'electron';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConfig, saveConfig } from './core/config.js';
+import { Logger } from './core/log.js';
+import { Controller } from './core/controller.js';
+import { isAutostartEnabled, setAutostart } from './core/autostart.js';
+import { iconPng } from './icons.js';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+
+// Two copies would fight over the proxy port; the second one just shows the first's window.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+  app.whenReady().then(start);
+}
+
+let tray = null;
+let win = null;
+let ctl = null;
+let logger = null;
+let lastOverall = null;
+let quitting = false;
+
+const paths = () => {
+  const dir = app.getPath('userData');
+  return {
+    config: join(dir, 'config.json'),
+    log: join(dir, 'logs', 'app.log'),
+    control: join(dir, 'ssh'),
+  };
+};
+
+/** The argv autostart re-launches: the packaged binary, or the source checkout's launcher. */
+function launchArgv() {
+  return app.isPackaged ? [process.execPath] : [join(app.getAppPath(), 'bin', 'browse-bridge')];
+}
+
+function icon(state) {
+  return nativeImage.createFromBuffer(iconPng(state, 32), { scaleFactor: 1 });
+}
+
+async function start() {
+  const p = paths();
+  logger = new Logger({ file: p.log });
+  let config;
+  try {
+    config = loadConfig(p.config);
+  } catch (err) {
+    logger.error('config', `config unreadable, using defaults: ${err.message}`);
+    config = loadConfig('/nonexistent');
+  }
+  ctl = new Controller({ config, logger, controlDir: p.control });
+
+  // The tray needs a desktop session (GTK display); the headless smoke run renders the window only.
+  if (!process.env.BB_SMOKE_OUT) {
+    tray = new Tray(icon('stopped'));
+    // On Linux (StatusNotifierItem) a left click is not reliably delivered, so every control is in the menu too.
+    tray.on('click', () => showWindow());
+  }
+
+  ctl.on('change', (snap) => {
+    updateTray(snap);
+    win?.webContents.send('state', snap);
+  });
+  logger.onEntry((entry) => win?.webContents.send('log', entry));
+
+  registerIpc();
+  updateTray(ctl.snapshot());
+  logger.info('app', `started; config ${p.config}`);
+
+  if (!ctl.configured) showWindow();
+  else if (config.autoConnect) ctl.connect();
+  if (process.env.BB_SMOKE_OUT) smoke(process.env.BB_SMOKE_OUT);
+}
+
+/**
+ * Test hook: open the window, wait for the renderer to draw state, save a
+ * screenshot and the rendered text, then quit. Used to check the UI loads
+ * without a desktop session.
+ */
+async function smoke(outPrefix) {
+  const { writeFileSync } = await import('node:fs');
+  showWindow();
+  const errors = [];
+  win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 3) errors.push(e.message); });
+  await new Promise((r) => win.webContents.once('did-finish-load', r));
+  if (process.env.BB_SMOKE_PAIR) {
+    await ctl.setupRemote();
+    await ctl.pair();
+  }
+  await new Promise((r) => setTimeout(r, 2500));
+  const text = await win.webContents.executeJavaScript('document.body.innerText');
+  const img = await win.webContents.capturePage();
+  writeFileSync(`${outPrefix}.png`, img.toPNG());
+  writeFileSync(`${outPrefix}.json`, JSON.stringify({ text, errors, tray: Boolean(tray), snapshot: ctl.snapshot() }, null, 2));
+  await quit();
+}
+
+function notify(title, body) {
+  if (Notification.isSupported()) new Notification({ title, body, silent: true }).show();
+}
+
+function updateTray(snap) {
+  if (!tray) return;
+  tray.setImage(icon(snap.overall));
+  const where = snap.host ? ` — ${snap.host}` : '';
+  tray.setToolTip(`browse-bridge: ${snap.label}${where}${snap.busy ? ` (${snap.busy}…)` : ''}`);
+  if (lastOverall && lastOverall !== snap.overall) {
+    if (snap.overall === 'ready') notify('browse connected', `Agents on ${snap.host} can use this browser.`);
+    else if (lastOverall === 'ready' && ['error', 'needsPairing', 'relayIdle'].includes(snap.overall)) {
+      notify('browse disconnected', `${snap.label}${snap.tunnel.detail ? `: ${snap.tunnel.detail}` : ''}`);
+    }
+  }
+  lastOverall = snap.overall;
+  tray.setContextMenu(buildMenu(snap));
+}
+
+function buildMenu(snap) {
+  const connected = snap.overall !== 'stopped' && snap.overall !== 'unconfigured';
+  const busy = Boolean(snap.busy);
+  const t = snap.traffic;
+  return Menu.buildFromTemplate([
+    { label: `${snap.label}${snap.host ? ` — ${snap.host}` : ''}`, enabled: false },
+    ...(t ? [{ label: `Traffic ↑ ${fmtBytes(t.bytesUp)}  ↓ ${fmtBytes(t.bytesDown)}  (${t.connectionsActive} open)`, enabled: false }] : []),
+    ...snap.warnings.map((w) => ({ label: `⚠ ${w}`, enabled: false })),
+    { type: 'separator' },
+    connected
+      ? { label: 'Disconnect', click: () => ctl.disconnect() }
+      : { label: 'Connect', enabled: ctl.configured, click: () => ctl.connect() },
+    { label: 'Pair browser…', enabled: ctl.configured && !busy, click: () => { showWindow(); ctl.pair().catch(report); } },
+    { label: 'Start relay', enabled: ctl.configured && !busy, click: () => ctl.startRelay().catch(report) },
+    { label: 'Set up remote host', enabled: ctl.configured && !busy, click: () => { showWindow(); ctl.setupRemote().catch(report); } },
+    { type: 'separator' },
+    { label: 'Show window', click: () => showWindow() },
+    { label: 'Open log file', click: () => shell.openPath(paths().log) },
+    {
+      label: 'Start at login',
+      type: 'checkbox',
+      checked: isAutostartEnabled(),
+      click: (item) => { setAutostart(item.checked, launchArgv()); updateTray(ctl.snapshot()); },
+    },
+    { type: 'separator' },
+    { label: 'Quit', click: () => quit() },
+  ]);
+}
+
+function report(err) {
+  logger.error('app', err.message);
+}
+
+function fmtBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 ** 2).toFixed(1)} MB`;
+}
+
+function showWindow() {
+  if (win) {
+    win.show();
+    win.focus();
+    return;
+  }
+  win = new BrowserWindow({
+    width: 760,
+    height: 720,
+    minWidth: 520,
+    minHeight: 480,
+    title: 'browse-bridge',
+    icon: icon('ready'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(here, 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  win.loadFile(join(here, 'ui', 'index.html'));
+  // Closing the window keeps the tunnel running in the tray.
+  win.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+  win.on('closed', () => { win = null; });
+}
+
+async function quit() {
+  quitting = true;
+  await ctl?.disconnect();
+  app.quit();
+}
+
+// Keep running in the tray when the window closes.
+app.on('window-all-closed', () => {});
+app.on('before-quit', () => { quitting = true; });
+
+function registerIpc() {
+  ipcMain.handle('state', () => ctl.snapshot());
+  ipcMain.handle('log', () => logger.ring);
+  ipcMain.handle('connect', () => ctl.connect());
+  ipcMain.handle('disconnect', () => ctl.disconnect());
+  ipcMain.handle('setup', () => ctl.setupRemote());
+  ipcMain.handle('pair', () => ctl.pair());
+  ipcMain.handle('startRelay', () => ctl.startRelay());
+  ipcMain.handle('relayLog', () => ctl.relayLog(200));
+  ipcMain.handle('copy', (_e, text) => clipboard.writeText(String(text)));
+  ipcMain.handle('openLogFile', () => shell.openPath(paths().log));
+  ipcMain.handle('autostart', () => isAutostartEnabled());
+  ipcMain.handle('setAutostart', (_e, on) => setAutostart(Boolean(on), launchArgv()));
+  ipcMain.handle('saveConfig', async (_e, raw) => {
+    const clean = saveConfig(paths().config, { ...ctl.cfg, ...raw });
+    logger.info('config', `saved (host ${clean.host || '—'}, local port ${clean.localPort})`);
+    await ctl.reconfigure(clean);
+    return clean;
+  });
+}

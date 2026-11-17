@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
+import { iconPng, ICON_STATES } from '../src/icons.js';
+import { autostartPath, desktopEntry, isAutostartEnabled, setAutostart } from '../src/core/autostart.js';
+import { OVERALL } from '../src/core/controller.js';
+
+test('icons: every overall state has a valid PNG, and states differ in shape, not only colour', () => {
+  assert.deepEqual([...ICON_STATES].sort(), Object.keys(OVERALL).sort());
+  const alphaMasks = new Map();
+  for (const s of ICON_STATES) {
+    const png = iconPng(s, 32);
+    assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], s);
+    assert.equal(png.readUInt32BE(16), 32);
+    const idatLen = png.readUInt32BE(33);
+    assert.equal(png.toString('ascii', 37, 41), 'IDAT');
+    const raw = inflateSync(png.subarray(41, 41 + idatLen));
+    assert.equal(raw.length, 32 * (32 * 4 + 1));
+    let mask = '';
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) mask += raw[y * 129 + 1 + x * 4 + 3] > 127 ? '1' : '0';
+    alphaMasks.set(s, mask);
+  }
+  // Shapes the user must tell apart without colour: connected, needs attention, down, idle.
+  const distinct = new Set(['ready', 'warning', 'needsPairing', 'error', 'unknown', 'stopped'].map((s) => alphaMasks.get(s)));
+  assert.equal(distinct.size, 6);
+});
+
+test('autostart: XDG desktop entry quotes paths with spaces and toggles cleanly', () => {
+  const home = mkdtempSync(join(tmpdir(), 'bb-auto-'));
+  const env = { HOME: home };
+  assert.equal(autostartPath(env), join(home, '.config', 'autostart', 'browse-bridge.desktop'));
+  assert.equal(isAutostartEnabled(env), false);
+  setAutostart(true, ['/opt/My Apps/electron', '/home/jon/dev/browse-bridge'], env);
+  const text = readFileSync(autostartPath(env), 'utf8');
+  assert.match(text, /^Exec="\/opt\/My Apps\/electron" \/home\/jon\/dev\/browse-bridge$/m);
+  assert.match(text, /^Type=Application$/m);
+  assert.equal(isAutostartEnabled(env), true);
+  setAutostart(false, [], env);
+  assert.equal(isAutostartEnabled(env), false);
+  assert.match(desktopEntry(['a$b']), /Exec="a\\\$b"/);
+});

@@ -1,0 +1,11 @@
+# AGENTS.md
+
+Electron tray app; see README.md for what it does.
+
+- **Logic lives in `src/core/` as plain Node modules**; `src/main.js` is a thin Electron shell. Keep it that way — everything in `core/` is tested without a display.
+- **Gates:** `pnpm gates`. Run with `BROWSE_BIN=<path to a browse 0.1.3 binary>` so the integration test is not skipped, and say so if it was.
+- **The integration test and the headless smoke run start a real browse relay.** They stop it by the pid browse reports; if a run is killed, find the relay by its port (`ss -ltnp`) and signal that pid — never by name.
+- **The tray cannot be tested headlessly** (GTK needs a display). `BB_SMOKE_OUT` renders the window only.
+- **Never put a pairing code in a log** — `Logger` redacts `XXXX-XXXX`; a test pins it.
+- **Every ssh call is `BatchMode=yes`** — Electron has no tty, a prompt would hang for ever.
+- Not yet onboarded to the agent-tooling set: no `.agents/repo.json`, because it has no tracker project yet.

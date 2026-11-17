@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>browse-bridge</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2228; --muted: #5d6670; --border: #d8dde3;
+    --ok: #1f8a3b; --warn: #a86d00; --bad: #c0232f; --idle: #6b7380; --accent: #2457c5;
+    --mono: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    --sans: system-ui, "Noto Sans", "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16191d; --panel: #1f2328; --text: #e3e7eb; --muted: #9aa3ad; --border: #343a41;
+      --ok: #4cc26a; --warn: #e0a83a; --bad: #ff6b6b; --idle: #8b939d; --accent: #7aa2ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--sans); overflow-x: hidden; }
+  p, dd, code { overflow-wrap: anywhere; }
+  main { padding: 14px 16px 20px; display: grid; gap: 12px; }
+  section { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .state { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; }
+  .glyph { font-family: var(--mono); font-size: 14px; width: 22px; text-align: center; }
+  .s-ready { color: var(--ok); } .s-warning, .s-needsPairing, .s-relayIdle { color: var(--warn); }
+  .s-error { color: var(--bad); } .s-connecting, .s-unknown, .s-stopped, .s-unconfigured { color: var(--idle); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 8px 0 0; }
+  dt { color: var(--muted); } dd { margin: 0; font-family: var(--mono); word-break: break-all; }
+  .warn { color: var(--warn); margin: 6px 0 0; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+  .stat { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+  .stat b { display: block; font: 600 15px var(--mono); }
+  .stat span { color: var(--muted); font-size: 11px; }
+  button { font: inherit; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .code { font: 600 26px var(--mono); letter-spacing: .08em; }
+  .muted { color: var(--muted); }
+  label { display: grid; gap: 3px; color: var(--muted); }
+  input[type=text], input[type=number] { font: 13px var(--mono); padding: 5px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); width: 100%; }
+  .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+  .check { display: flex; gap: 6px; align-items: center; color: var(--text); }
+  pre { font: 12px/1.4 var(--mono); margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .lvl-warn { color: var(--warn); } .lvl-error { color: var(--bad); }
+  [hidden] { display: none !important; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="state"><span id="glyph" class="glyph">○</span><span id="label">…</span></div>
+    <dl>
+      <dt>Host</dt><dd id="host">—</dd>
+      <dt>Tunnel</dt><dd id="tunnel">—</dd>
+      <dt>Relay</dt><dd id="relay">—</dd>
+      <dt>Browser</dt><dd id="browser">—</dd>
+      <dt>Agent tabs</dt><dd id="tabs">—</dd>
+      <dt>Auto-update</dt><dd id="autoupdate">—</dd>
+      <dt>Last check</dt><dd id="checked">—</dd>
+    </dl>
+    <div id="warnings"></div>
+    <p id="nextStep" class="muted" hidden></p>
+  </section>
+
+  <section>
+    <div class="row">
+      <button id="btnConnect" class="primary">Connect</button>
+      <button id="btnPair">Pair browser</button>
+      <button id="btnRelay">Start relay</button>
+      <button id="btnSetup">Set up remote host</button>
+      <span id="busy" class="muted"></span>
+    </div>
+    <p id="actionResult" class="muted" hidden></p>
+  </section>
+
+  <section id="pairing" hidden>
+    <h2>Pair this browser</h2>
+    <div class="row"><span id="pairCode" class="code"></span><button id="btnCopyCode">Copy code</button></div>
+    <p>In Edge/Chrome: <b>Extensions → browse → Options</b>, expand <b>advanced</b> (or <b>Pair with a code</b>), then enter the code and
+      the relay address <code id="pairAddr" class="code" style="font-size:13px"></code> <button id="btnCopyAddr">Copy address</button>, and click <b>Connect</b>.</p>
+    <p class="muted">One use, valid until <span id="pairExpiry"></span>. The address is this computer's end of the tunnel, not the remote host's.</p>
+  </section>
+
+  <section>
+    <h2>Traffic (browser ⇄ relay, through the tunnel)</h2>
+    <div class="stats">
+      <div class="stat"><b id="up">—</b><span>sent ↑</span></div>
+      <div class="stat"><b id="down">—</b><span>received ↓</span></div>
+      <div class="stat"><b id="rate">—</b><span>rate ↑/↓</span></div>
+      <div class="stat"><b id="conns">—</b><span>connections open / total</span></div>
+      <div class="stat"><b id="fails">—</b><span>failed connects</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <form id="settings">
+      <div class="grid2">
+        <label>SSH host (user@host or ~/.ssh/config alias)<input type="text" name="host" placeholder="jon@dev004" spellcheck="false"></label>
+        <label>Local port (pair with localhost:port)<input type="number" name="localPort" min="1" max="65535"></label>
+      </div>
+      <label style="margin-top:8px">Extra ssh -o options, comma separated (e.g. IdentityFile=~/.ssh/id_dev)<input type="text" name="sshOptions" spellcheck="false"></label>
+      <div class="row" style="margin-top:8px">
+        <label class="check"><input type="checkbox" name="autoConnect"> Connect when the app starts</label>
+        <label class="check"><input type="checkbox" id="autostart"> Start at login</label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button type="submit" class="primary">Save</button>
+        <span class="muted">⌘↵ / Ctrl+↵ saves</span>
+        <span id="settingsMsg"></span>
+      </div>
+    </form>
+  </section>
+
+  <section>
+    <div class="row" style="justify-content:space-between">
+      <h2 style="margin:0">Log</h2>
+      <div class="row">
+        <button id="btnRelayLog">Remote relay log</button>
+        <button id="btnOpenLog">Open log file</button>
+      </div>
+    </div>
+    <pre id="log" style="margin-top:8px"></pre>
+    <pre id="relayLog" style="margin-top:8px" hidden></pre>
+  </section>
+</main>
+<script src="renderer.js"></script>
+</body>
+</html>
