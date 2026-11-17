@@ -52,7 +52,7 @@ Requires Node ≥ 22, pnpm, and key-based ssh to the remote host (the app never
 prompts for a password — load your key into the agent or set `IdentityFile`).
 
 ```bash
-git clone <repo url> ~/dev/browse-bridge
+git clone git@github.com:runnane/browse-bridge.git ~/dev/browse-bridge
 cd ~/dev/browse-bridge
 pnpm install
 bin/browse-bridge
