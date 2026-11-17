@@ -5,130 +5,259 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
 <title>browse-bridge</title>
 <style>
+  /* Breeze (KDE Plasma) palette. Follows the system light/dark preference. */
   :root {
-    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2228; --muted: #5d6670; --border: #d8dde3;
-    --ok: #1f8a3b; --warn: #a86d00; --bad: #c0232f; --idle: #6b7380; --accent: #2457c5;
-    --mono: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace;
-    --sans: system-ui, "Noto Sans", "Segoe UI", sans-serif;
+    --window: #eff0f1; --view: #fcfcfc; --alt: #f5f6f7; --text: #232627; --muted: #707d8a;
+    --border: #bcbebf; --frame: #d1d5d9; --button: #fcfcfc; --button-hover: #f2f3f4;
+    --hl: #3daee9; --hl-soft: rgba(61, 174, 233, .16); --hl-text: #fcfcfc;
+    --ok: #27ae60; --warn: #f67400; --bad: #da4453;
+    --ok-bg: rgba(39, 174, 96, .12); --warn-bg: rgba(246, 116, 0, .12); --bad-bg: rgba(218, 68, 83, .12); --info-bg: rgba(61, 174, 233, .12);
+    --mono: "Hack", "Noto Sans Mono", "DejaVu Sans Mono", monospace;
+    color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #16191d; --panel: #1f2328; --text: #e3e7eb; --muted: #9aa3ad; --border: #343a41;
-      --ok: #4cc26a; --warn: #e0a83a; --bad: #ff6b6b; --idle: #8b939d; --accent: #7aa2ff;
+      --window: #202326; --view: #141618; --alt: #1b1d20; --text: #fcfcfc; --muted: #a1a9b1;
+      --border: #4b4f53; --frame: #3a3e42; --button: #292c30; --button-hover: #31353a;
+      --hl: #3daee9; --hl-soft: rgba(61, 174, 233, .22); --hl-text: #fcfcfc;
+      --ok: #27ae60; --warn: #f67400; --bad: #da4453;
+      color-scheme: dark;
     }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--sans); overflow-x: hidden; }
-  p, dd, code { overflow-wrap: anywhere; }
-  main { padding: 14px 16px 20px; display: grid; gap: 12px; }
-  section { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
-  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .state { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; }
-  .glyph { font-family: var(--mono); font-size: 14px; width: 22px; text-align: center; }
-  .s-ready { color: var(--ok); } .s-warning, .s-needsPairing, .s-relayIdle { color: var(--warn); }
-  .s-error { color: var(--bad); } .s-connecting, .s-unknown, .s-stopped, .s-unconfigured { color: var(--idle); }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 8px 0 0; }
-  dt { color: var(--muted); } dd { margin: 0; font-family: var(--mono); word-break: break-all; }
-  .warn { color: var(--warn); margin: 6px 0 0; }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
-  .stat { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
-  .stat b { display: block; font: 600 15px var(--mono); }
-  .stat span { color: var(--muted); font-size: 11px; }
-  button { font: inherit; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button:disabled { opacity: .5; cursor: default; }
-  .code { font: 600 26px var(--mono); letter-spacing: .08em; }
-  .muted { color: var(--muted); }
-  label { display: grid; gap: 3px; color: var(--muted); }
-  input[type=text], input[type=number] { font: 13px var(--mono); padding: 5px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); width: 100%; }
-  .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
-  .check { display: flex; gap: 6px; align-items: center; color: var(--text); }
-  pre { font: 12px/1.4 var(--mono); margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
-  .lvl-warn { color: var(--warn); } .lvl-error { color: var(--bad); }
+  html, body { height: 100%; margin: 0; }
   [hidden] { display: none !important; }
-  .err { color: var(--bad); }
+  body {
+    display: flex; flex-direction: column;
+    background: var(--window); color: var(--text);
+    font: 10pt "Noto Sans", system-ui, sans-serif;
+    user-select: none; cursor: default; overflow: hidden;
+  }
+  .selectable, input, pre, .mono { user-select: text; }
+  .mono { font-family: var(--mono); font-size: 9.5pt; }
+  svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Toolbar */
+  .toolbar { display: flex; align-items: center; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--frame); }
+  .tb { display: inline-flex; align-items: center; gap: 6px; height: 30px; white-space: nowrap; padding: 0 9px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--text); font: inherit; }
+  .tb:hover:not(:disabled) { border-color: var(--border); background: var(--button-hover); }
+  .tb:active:not(:disabled) { background: var(--hl-soft); border-color: var(--hl); }
+  .tb:focus-visible { outline: none; border-color: var(--hl); }
+  .tb:disabled { opacity: .45; }
+  .tb-sep { width: 1px; height: 20px; background: var(--frame); margin: 0 4px; }
+  .spacer { flex: 1; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; height: 24px; white-space: nowrap; }
+  /* Narrow window: toolbar goes icon-only (labels stay as tooltips), the status bar still names the state. */
+  @media (max-width: 700px) { .pill { display: none; } }
+  @media (max-width: 560px) { .tb span { display: none; } .tb { padding: 0 7px; } }
+  .glyph { font-family: var(--mono); width: 14px; text-align: center; }
+
+  /* Message bars (KMessageWidget) */
+  #messages:empty { display: none; }
+  #messages { padding: 6px 8px 0; display: grid; gap: 6px; }
+  .msg { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border: 1px solid; border-radius: 3px; }
+  .msg p { margin: 0; flex: 1; overflow-wrap: anywhere; }
+  .msg.info { border-color: var(--hl); background: var(--info-bg); }
+  .msg.ok { border-color: var(--ok); background: var(--ok-bg); }
+  .msg.warn { border-color: var(--warn); background: var(--warn-bg); }
+  .msg.bad { border-color: var(--bad); background: var(--bad-bg); }
+  .msg .x { border: none; background: none; color: var(--muted); font-size: 14px; line-height: 1; padding: 0 2px; }
+  .msg .x:hover { color: var(--text); }
+
+  /* Tabs (Plasma style: highlight line under the active tab) */
+  .tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--frame); }
+  .tab { border: none; background: none; color: var(--muted); font: inherit; padding: 6px 12px 7px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tab:hover { color: var(--text); }
+  .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--hl); }
+  .tab:focus-visible { outline: 1px solid var(--hl); outline-offset: -2px; }
+
+  /* Pages */
+  .pages { flex: 1; overflow: hidden; min-height: 0; }
+  .page { height: 100%; overflow: auto; padding: 14px 16px; }
+  .page[hidden] { display: none; }
+
+  /* KDE form layout: right-aligned labels */
+  .form { display: grid; grid-template-columns: max-content 1fr; gap: 7px 12px; align-items: baseline; }
+  .form > .label { text-align: right; color: var(--muted); }
+  .form > .value { overflow-wrap: anywhere; }
+  .heading { display: flex; align-items: center; gap: 8px; font-size: 12pt; font-weight: 600; margin: 0 0 12px; }
+  .s-ready { color: var(--ok); } .s-warning, .s-needsPairing, .s-relayIdle { color: var(--warn); }
+  .s-error { color: var(--bad); } .s-connecting, .s-unknown, .s-stopped, .s-unconfigured { color: var(--muted); }
+  .section { font-weight: 600; margin: 16px 0 8px; }
+  .muted { color: var(--muted); }
+
+  /* Frames, buttons, inputs */
+  .frame { background: var(--view); border: 1px solid var(--frame); border-radius: 3px; }
+  button.btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: 3px; background: var(--button); color: var(--text); font: inherit; }
+  button.btn:hover:not(:disabled) { border-color: var(--hl); }
+  button.btn:focus-visible { outline: none; border-color: var(--hl); box-shadow: 0 0 0 1px var(--hl); }
+  button.btn.default { border-color: var(--hl); }
+  button.btn:disabled { opacity: .45; }
+  input[type=text], input[type=number] { height: 28px; padding: 0 7px; border: 1px solid var(--border); border-radius: 3px; background: var(--view); color: var(--text); font: inherit; width: 100%; }
+  input[type=text]:focus, input[type=number]:focus { outline: none; border-color: var(--hl); }
+  input[type=checkbox] { accent-color: var(--hl); margin: 0 6px 0 0; }
+  .check { display: inline-flex; align-items: center; }
+  .buttons { display: flex; justify-content: flex-end; gap: 6px; margin-top: 16px; }
+
+  /* Traffic */
+  .chart { width: 100%; height: 110px; display: block; }
+  .legend { display: flex; gap: 14px; font-size: 9pt; color: var(--muted); margin: 4px 2px 0; }
+  .sw { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
+  .sw.up { border-color: var(--hl); } .sw.down { border-color: var(--ok); border-top-style: dashed; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: normal; color: var(--muted); padding: 4px 8px; border-bottom: 1px solid var(--frame); background: var(--alt); position: sticky; top: 0; }
+  td { padding: 3px 8px; font-family: var(--mono); font-size: 9pt; white-space: nowrap; }
+  tr:nth-child(even) td { background: var(--alt); }
+  td.num, th.num { text-align: right; }
+  .tablewrap { max-height: 190px; overflow: auto; }
+
+  /* Log */
+  .logbar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
+  .seg button { border: none; background: var(--button); color: var(--text); font: inherit; height: 26px; padding: 0 10px; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button[aria-pressed="true"] { background: var(--hl); color: var(--hl-text); }
+  #logPage { display: grid; grid-template-rows: auto 1fr; }
+  #logPage[hidden] { display: none; }
+  pre.log { margin: 0; padding: 6px 8px; font: 9pt/1.45 var(--mono); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 0; }
+  .lvl-warn { color: var(--warn); } .lvl-error { color: var(--bad); }
+
+  /* Status bar */
+  .statusbar { display: flex; align-items: center; gap: 14px; padding: 3px 10px; border-top: 1px solid var(--frame); font-size: 9pt; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .statusbar .mono { font-size: 9pt; }
+
+  /* Dialog */
+  dialog { border: 1px solid var(--border); border-radius: 4px; background: var(--window); color: var(--text); padding: 0; width: min(440px, calc(100vw - 32px)); box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+  dialog::backdrop { background: rgba(0,0,0,.3); }
+  .dlg-title { padding: 10px 14px; font-weight: 600; border-bottom: 1px solid var(--frame); }
+  .dlg-body { padding: 14px; }
+  .dlg-body ol { margin: 10px 0 0; padding-left: 20px; line-height: 1.6; }
+  .code { font: 600 22pt var(--mono); letter-spacing: .06em; }
+  .copyrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; }
+  .dlg-buttons { display: flex; justify-content: flex-end; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--frame); }
 </style>
 </head>
 <body>
-<main>
-  <section>
-    <div class="state"><span id="glyph" class="glyph">○</span><span id="label">…</span></div>
-    <dl>
-      <dt>Host</dt><dd id="host">—</dd>
-      <dt>Tunnel</dt><dd id="tunnel">—</dd>
-      <dt>Relay</dt><dd id="relay">—</dd>
-      <dt>Browser</dt><dd id="browser">—</dd>
-      <dt>Agent tabs</dt><dd id="tabs">—</dd>
-      <dt>Auto-update</dt><dd id="autoupdate">—</dd>
-      <dt>Last check</dt><dd id="checked">—</dd>
-    </dl>
-    <div id="warnings"></div>
-    <p id="nextStep" class="muted" hidden></p>
-  </section>
+  <div class="toolbar" role="toolbar" aria-label="Actions">
+    <button class="tb" id="btnConnect" title="Start or stop the tunnel">
+      <svg viewBox="0 0 16 16"><path d="M6 2v3M10 2v3M4.5 5h7v3a3.5 3.5 0 0 1-7 0zM8 11.5V14"/></svg><span>Connect</span>
+    </button>
+    <button class="tb" id="btnPair" title="Get a one-time pairing code for the browser extension">
+      <svg viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2M9 11.5l-1.2 1.2a2.6 2.6 0 0 1-3.7-3.7L5.3 7.8"/></svg><span>Pair Browser…</span>
+    </button>
+    <div class="tb-sep"></div>
+    <button class="tb" id="btnSetup" title="Install the pinned browse, turn auto-update off, bind the relay to loopback, and verify">
+      <svg viewBox="0 0 16 16"><path d="M10.5 2.5a3 3 0 0 0-3.9 3.9L2.5 10.5l3 3 4.1-4.1a3 3 0 0 0 3.9-3.9l-1.8 1.8-1.7-.4-.4-1.7z"/></svg><span>Set Up Host</span>
+    </button>
+    <button class="tb" id="btnRelay" title="Start the relay on the remote host (agents normally start it themselves)">
+      <svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.8h-2.8"/></svg><span>Restart Relay</span>
+    </button>
+    <div class="spacer"></div>
+    <span class="pill" id="pill"><span class="glyph" id="pillGlyph">■</span><span id="pillLabel">…</span></span>
+  </div>
 
-  <section>
-    <div class="row">
-      <button id="btnConnect" class="primary">Connect</button>
-      <button id="btnPair">Pair browser</button>
-      <button id="btnRelay">Start relay</button>
-      <button id="btnSetup">Set up remote host</button>
-      <span id="busy" class="muted"></span>
+  <div id="messages" aria-live="polite"></div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="status" aria-selected="true" title="Ctrl+1">Status</button>
+    <button class="tab" role="tab" data-tab="traffic" aria-selected="false" title="Ctrl+2">Traffic</button>
+    <button class="tab" role="tab" data-tab="log" aria-selected="false" title="Ctrl+3">Log</button>
+    <button class="tab" role="tab" data-tab="settings" aria-selected="false" title="Ctrl+4">Settings</button>
+  </div>
+
+  <div class="pages">
+    <section class="page" id="statusPage" role="tabpanel">
+      <div class="heading"><span class="glyph" id="glyph">■</span><span id="label">…</span></div>
+      <div class="msg info" id="nextStep" hidden style="margin-bottom:12px"><p id="nextStepText"></p></div>
+      <div class="form selectable">
+        <span class="label">Host:</span><span class="value mono" id="host">—</span>
+        <span class="label">Tunnel:</span><span class="value" id="tunnel">—</span>
+        <span class="label">Relay:</span><span class="value" id="relay">—</span>
+        <span class="label">Browser:</span><span class="value" id="browser">—</span>
+        <span class="label">Agent tabs:</span><span class="value" id="tabs">—</span>
+        <span class="label">Auto-update:</span><span class="value" id="autoupdate">—</span>
+      </div>
+    </section>
+
+    <section class="page" id="trafficPage" role="tabpanel" hidden>
+      <div class="form">
+        <span class="label">Sent:</span><span class="value mono" id="up">—</span>
+        <span class="label">Received:</span><span class="value mono" id="down">—</span>
+        <span class="label">Rate:</span><span class="value mono" id="rate">—</span>
+        <span class="label">Connections:</span><span class="value" id="conns">—</span>
+      </div>
+      <div class="section">Rate, last 2 minutes</div>
+      <div class="frame"><canvas id="chart" class="chart"></canvas></div>
+      <div class="legend"><span><span class="sw up"></span>sent (browser → relay)</span><span><span class="sw down"></span>received (relay → browser)</span><span id="chartMax"></span></div>
+      <div class="section">Recent connections</div>
+      <div class="frame tablewrap">
+        <table>
+          <thead><tr><th>#</th><th>Opened</th><th class="num">Duration</th><th class="num">Sent</th><th class="num">Received</th><th>State</th></tr></thead>
+          <tbody id="connRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="page" id="logPage" role="tabpanel" hidden>
+      <div class="logbar">
+        <div class="seg" role="group" aria-label="Which log">
+          <button id="segApp" aria-pressed="true">This app</button>
+          <button id="segRelay" aria-pressed="false">Remote relay</button>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn" id="btnRefreshRelay" hidden>Refresh</button>
+        <button class="btn" id="btnOpenLog">Open Log File</button>
+      </div>
+      <pre class="log frame" id="log"></pre>
+    </section>
+
+    <section class="page" id="settingsPage" role="tabpanel" hidden>
+      <form id="settings">
+        <div class="form" style="align-items:center">
+          <label class="label" for="fHost">SSH host:</label>
+          <input type="text" id="fHost" name="host" placeholder="e.g. jon@dev004" spellcheck="false">
+          <span></span><span class="muted" style="margin-top:-4px">user@host, or an alias from ~/.ssh/config (without a LocalForward)</span>
+          <label class="label" for="fPort">Local port:</label>
+          <input type="number" id="fPort" name="localPort" min="1" max="65535" style="width:110px">
+          <span></span><span class="muted" style="margin-top:-4px">The extension pairs with localhost:&lt;port&gt;</span>
+          <label class="label" for="fOpts">SSH options:</label>
+          <input type="text" id="fOpts" name="sshOptions" spellcheck="false" placeholder="e.g. IdentityFile=~/.ssh/id_dev">
+          <span></span><span class="muted" style="margin-top:-4px">Extra -o options, comma separated</span>
+          <span class="label">Startup:</span>
+          <span><label class="check"><input type="checkbox" name="autoConnect">Connect when the app starts</label></span>
+          <span></span>
+          <span><label class="check"><input type="checkbox" id="autostart">Start at login</label></span>
+        </div>
+        <div class="buttons">
+          <button type="button" class="btn" id="btnReset">Reset</button>
+          <button type="submit" class="btn default" id="btnApply" title="Ctrl+Enter">Apply</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <div class="statusbar">
+    <span><span class="glyph" id="sbGlyph">■</span> <span id="sbLabel">…</span></span>
+    <span class="mono" id="sbTraffic"></span>
+    <span class="spacer"></span>
+    <span id="sbChecked"></span>
+  </div>
+
+  <dialog id="pairDialog">
+    <div class="dlg-title">Pair Browser</div>
+    <div class="dlg-body">
+      <div class="frame copyrow"><span class="code selectable" id="pairCode"></span><button class="btn" id="btnCopyCode">Copy</button></div>
+      <div class="frame copyrow" style="margin-top:6px"><span class="mono selectable" id="pairAddr"></span><button class="btn" id="btnCopyAddr">Copy</button></div>
+      <ol>
+        <li>In Edge or Chrome, open <b>Extensions → browse → Options</b>.</li>
+        <li>Expand <b>advanced</b> (or click <b>Pair with a code</b>).</li>
+        <li>Enter the code and the relay address above, then click <b>Connect</b>.</li>
+      </ol>
+      <p class="muted" style="margin:10px 0 0">Works once, until <span id="pairExpiry"></span>. This window closes when the browser connects.</p>
     </div>
-    <p id="actionResult" class="muted" hidden></p>
-  </section>
+    <div class="dlg-buttons"><button class="btn default" id="btnPairClose">Close</button></div>
+  </dialog>
 
-  <section id="pairing" hidden>
-    <h2>Pair this browser</h2>
-    <div class="row"><span id="pairCode" class="code"></span><button id="btnCopyCode">Copy code</button></div>
-    <p>In Edge/Chrome: <b>Extensions → browse → Options</b>, expand <b>advanced</b> (or <b>Pair with a code</b>), then enter the code and
-      the relay address <code id="pairAddr" class="code" style="font-size:13px"></code> <button id="btnCopyAddr">Copy address</button>, and click <b>Connect</b>.</p>
-    <p class="muted">One use, valid until <span id="pairExpiry"></span>. The address is this computer's end of the tunnel, not the remote host's.</p>
-  </section>
-
-  <section>
-    <h2>Traffic (browser ⇄ relay, through the tunnel)</h2>
-    <div class="stats">
-      <div class="stat"><b id="up">—</b><span>sent ↑</span></div>
-      <div class="stat"><b id="down">—</b><span>received ↓</span></div>
-      <div class="stat"><b id="rate">—</b><span>rate ↑/↓</span></div>
-      <div class="stat"><b id="conns">—</b><span>connections open / total</span></div>
-      <div class="stat"><b id="fails">—</b><span>failed connects</span></div>
-    </div>
-  </section>
-
-  <section>
-    <h2>Settings</h2>
-    <form id="settings">
-      <div class="grid2">
-        <label>SSH host (user@host or ~/.ssh/config alias)<input type="text" name="host" placeholder="e.g. jon@dev004" spellcheck="false"></label>
-        <label>Local port (pair with localhost:port)<input type="number" name="localPort" min="1" max="65535"></label>
-      </div>
-      <label style="margin-top:8px">Extra ssh -o options, comma separated (e.g. IdentityFile=~/.ssh/id_dev)<input type="text" name="sshOptions" spellcheck="false"></label>
-      <div class="row" style="margin-top:8px">
-        <label class="check"><input type="checkbox" name="autoConnect"> Connect when the app starts</label>
-        <label class="check"><input type="checkbox" id="autostart"> Start at login</label>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <button type="submit" class="primary">Save</button>
-        <span class="muted">⌘↵ / Ctrl+↵ saves</span>
-        <span id="settingsMsg"></span>
-      </div>
-    </form>
-  </section>
-
-  <section>
-    <div class="row" style="justify-content:space-between">
-      <h2 style="margin:0">Log</h2>
-      <div class="row">
-        <button id="btnRelayLog">Remote relay log</button>
-        <button id="btnOpenLog">Open log file</button>
-      </div>
-    </div>
-    <pre id="log" style="margin-top:8px"></pre>
-    <pre id="relayLog" style="margin-top:8px" hidden></pre>
-  </section>
-</main>
-<script src="renderer.js"></script>
+  <script src="renderer.js"></script>
 </body>
 </html>

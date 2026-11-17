@@ -61,6 +61,8 @@ export class Controller extends EventEmitter {
     this.proxy = null;
     this.tunnel = null;
     this.pollTimer = null;
+    /** The last 50 browser connections through the proxy, newest last. */
+    this.connections = [];
     if (controlDir) mkdirSync(controlDir, { recursive: true, mode: 0o700 });
   }
 
@@ -94,6 +96,7 @@ export class Controller extends EventEmitter {
       statusAt: this.statusAt,
       warnings: this.warnings,
       traffic: this.proxy ? { ...this.proxy.stats } : null,
+      connections: this.connections.map((c) => ({ ...c })),
       pairing: this.pairing,
       busy: this.busy,
       config: this.cfg,
@@ -174,6 +177,13 @@ export class Controller extends EventEmitter {
   }
 
   onProxyEvent(e) {
+    const now = new Date().toISOString();
+    if (e.type === 'open' || (e.type === 'fail' && !this.connections.some((c) => c.id === e.id))) {
+      this.connections.push({ id: e.id, openedAt: now, closedAt: null, up: 0, down: 0, state: 'open', error: null });
+      if (this.connections.length > 50) this.connections.splice(0, this.connections.length - 50);
+    }
+    const conn = this.connections.find((c) => c.id === e.id);
+    if (conn && e.type !== 'open') Object.assign(conn, { closedAt: now, up: e.up, down: e.down, state: e.type === 'fail' ? 'failed' : 'closed', error: e.error });
     if (e.type === 'open') this.logger.info('traffic', `#${e.id} browser connected → :${e.target}`);
     else if (e.type === 'close') this.logger.info('traffic', `#${e.id} closed after ${(e.ms / 1000).toFixed(1)}s — ↑${e.up} B ↓${e.down} B`);
     else if (e.type === 'fail') this.logger.warn('traffic', `#${e.id} could not reach :${e.target} (${e.error ?? 'closed'})`);

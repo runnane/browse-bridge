@@ -77,6 +77,20 @@ test('exec: ssh transport passes BatchMode, "--" before the host, and one quoted
   for (const argv of [a, s]) assert.ok(argv.includes('ClearAllForwardings=yes'), 'a command call never runs the user\'s LocalForward');
 });
 
+test('controller: recent connections record open, close with byte counts, and failures, capped at 50', () => {
+  const ctl = new Controller({ config: normalizeConfig({ transport: 'local' }), logger: new Logger() });
+  ctl.onProxyEvent({ type: 'open', id: 1, target: 1 });
+  assert.equal(ctl.snapshot().connections[0].state, 'open');
+  ctl.onProxyEvent({ type: 'close', id: 1, target: 1, up: 5, down: 10, ms: 3, error: null });
+  ctl.onProxyEvent({ type: 'fail', id: 2, target: 1, up: 0, down: 0, ms: 1, error: 'ECONNREFUSED' });
+  const [a, b] = ctl.snapshot().connections;
+  assert.deepEqual([a.state, a.up, a.down, Boolean(a.closedAt)], ['closed', 5, 10, true]);
+  assert.deepEqual([b.state, b.error], ['failed', 'ECONNREFUSED']);
+  for (let i = 3; i < 60; i++) ctl.onProxyEvent({ type: 'open', id: i, target: 1 });
+  assert.equal(ctl.snapshot().connections.length, 50);
+  assert.equal(ctl.snapshot().connections.at(-1).id, 59);
+});
+
 test('controller: a taken local port is an error state with a reason, not "Stopped"', async () => {
   const blocker = net.createServer();
   await new Promise((r) => blocker.listen(0, '127.0.0.1', r));

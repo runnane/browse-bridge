@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, Tray, clipboard, ipcMain, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, clipboard, ipcMain, nativeImage, nativeTheme, shell } from 'electron';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, saveConfig } from './core/config.js';
@@ -53,6 +53,8 @@ async function start() {
     config = loadConfig('/nonexistent');
   }
   ctl = new Controller({ config, logger, controlDir: p.control });
+  // Test hook: render light or dark without a desktop theme.
+  if (process.env.BB_THEME === 'dark' || process.env.BB_THEME === 'light') nativeTheme.themeSource = process.env.BB_THEME;
 
   // The tray needs a desktop session (GTK display); the headless smoke run renders the window only.
   if (!process.env.BB_SMOKE_OUT) {
@@ -84,6 +86,7 @@ async function start() {
 async function smoke(outPrefix) {
   const { writeFileSync } = await import('node:fs');
   showWindow();
+  if (process.env.BB_SMOKE_SIZE) win.setContentSize(...process.env.BB_SMOKE_SIZE.split('x').map(Number));
   const errors = [];
   win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 3) errors.push(e.message); });
   await new Promise((r) => win.webContents.once('did-finish-load', r));
@@ -93,8 +96,12 @@ async function smoke(outPrefix) {
   }
   await new Promise((r) => setTimeout(r, 2500));
   const text = await win.webContents.executeJavaScript('document.body.innerText');
-  const img = await win.webContents.capturePage();
-  writeFileSync(`${outPrefix}.png`, img.toPNG());
+  writeFileSync(`${outPrefix}.png`, (await win.webContents.capturePage()).toPNG());
+  for (const [i, tab] of ['status', 'traffic', 'log', 'settings'].entries()) {
+    await win.webContents.executeJavaScript(`document.querySelector('[data-tab=${tab}]').click(); document.getElementById('pairDialog').open && document.getElementById('btnPairClose').click();`);
+    await new Promise((r) => setTimeout(r, i === 1 ? 1500 : 400));
+    writeFileSync(`${outPrefix}-${tab}.png`, (await win.webContents.capturePage()).toPNG());
+  }
   writeFileSync(`${outPrefix}.json`, JSON.stringify({ text, errors, tray: Boolean(tray), snapshot: ctl.snapshot() }, null, 2));
   await quit();
 }
@@ -171,13 +178,16 @@ function showWindow() {
     return;
   }
   win = new BrowserWindow({
-    width: 760,
-    height: 720,
+    width: 720,
+    height: 520,
     minWidth: 520,
-    minHeight: 480,
+    minHeight: 420,
+    useContentSize: true,
     title: 'browse-bridge',
     icon: icon('ready'),
     autoHideMenuBar: true,
+    // Breeze window colour, so the first frame is not a white flash.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#202326' : '#eff0f1',
     webPreferences: {
       preload: join(here, 'preload.cjs'),
       contextIsolation: true,
@@ -185,6 +195,7 @@ function showWindow() {
       nodeIntegration: false,
     },
   });
+  win.setMenu(null);
   win.loadFile(join(here, 'ui', 'index.html'));
   // Closing the window keeps the tunnel running in the tray.
   win.on('close', (e) => {
