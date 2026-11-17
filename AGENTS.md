@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Electron tray app; see README.md for what it does.
+Electron tray app; see README.md for what it does. Tracker project **BBR** (`browse-bridge`); per-repo facts are in [`.agents/repo.json`](.agents/repo.json), gate traps in [`.agents/gates.md`](.agents/gates.md).
 
 - **Logic lives in `src/core/` as plain Node modules**; `src/main.js` is a thin Electron shell. Keep it that way — everything in `core/` is tested without a display.
 - **Gates:** `pnpm gates`. Run with `BROWSE_BIN=<path to a browse 0.1.4 binary>` so the integration test is not skipped, and say so if it was.
