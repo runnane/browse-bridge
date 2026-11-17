@@ -109,7 +109,7 @@ function updateTray(snap) {
   if (!tray) return;
   // Proxy events fire on every extension retry; rebuilding the menu that often replaces it under the cursor.
   const t = snap.traffic;
-  const key = JSON.stringify([snap.overall, snap.busy, snap.warnings, snap.host, snap.tunnel.detail, t && [t.connectionsActive, Math.floor((t.bytesUp + t.bytesDown) / 65536)]]);
+  const key = JSON.stringify([snap.overall, snap.connected, snap.busy, snap.warnings, snap.host, snap.tunnel.detail, t && [t.connectionsActive, Math.floor((t.bytesUp + t.bytesDown) / 65536)]]);
   if (key === lastTrayKey) return;
   lastTrayKey = key;
   tray.setImage(icon(snap.overall));
@@ -126,7 +126,7 @@ function updateTray(snap) {
 }
 
 function buildMenu(snap) {
-  const connected = snap.overall !== 'stopped' && snap.overall !== 'unconfigured';
+  const connected = snap.connected;
   const busy = Boolean(snap.busy);
   const t = snap.traffic;
   return Menu.buildFromTemplate([

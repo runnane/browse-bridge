@@ -74,6 +74,7 @@ test('controller: a taken local port is an error state with a reason, not "Stopp
   await ctl.connect();
   const snap = ctl.snapshot();
   assert.equal(snap.overall, 'error');
+  assert.equal(snap.connected, false, 'the button offers Connect again, not Disconnect');
   assert.match(snap.tunnel.detail, new RegExp(`local port ${port} is in use`));
   await ctl.disconnect();
   assert.equal(ctl.snapshot().overall, 'stopped', 'disconnect clears the fault');

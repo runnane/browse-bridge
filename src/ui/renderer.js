@@ -40,7 +40,7 @@ function render(s) {
   $('nextStep').hidden = !next;
   $('nextStep').textContent = next ? `browse says: ${next}` : '';
 
-  const running = s.overall !== 'stopped' && s.overall !== 'unconfigured';
+  const running = s.connected;
   $('btnConnect').textContent = running ? 'Disconnect' : 'Connect';
   $('btnConnect').className = running ? '' : 'primary';
   const configured = s.overall !== 'unconfigured';
@@ -114,7 +114,7 @@ async function act(fn, describe) {
   }
 }
 
-$('btnConnect').onclick = () => act(() => (snap && snap.overall !== 'stopped' && snap.overall !== 'unconfigured' ? bridge.disconnect() : bridge.connect()));
+$('btnConnect').onclick = () => act(() => (snap?.connected ? bridge.disconnect() : bridge.connect()));
 $('btnPair').onclick = () => act(() => bridge.pair(), (p) => (p ? '' : '✕ No pairing code came back — see the log. Is the relay running? Try "Start relay".'));
 $('btnRelay').onclick = () => act(() => bridge.startRelay(), (ok) => (ok ? '✓ Relay started.' : '✕ Relay did not start — see the log.'));
 $('btnSetup').onclick = () => act(() => bridge.setup(), (r) => (r.ok

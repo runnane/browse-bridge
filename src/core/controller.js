@@ -85,6 +85,8 @@ export class Controller extends EventEmitter {
       overall,
       label: OVERALL[overall],
       host: this.cfg.transport === 'local' ? '(local)' : this.cfg.host,
+      /** Whether a connection is wanted (Connect pressed / autoconnect) — what the Connect/Disconnect button follows. */
+      connected: this.wanted,
       localPort: this.cfg.localPort,
       tunnel: this.tunnelState,
       status: this.status,
