@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, saveConfig } from './core/config.js';
 import { Logger } from './core/log.js';
+import { timed, createLagMonitor } from './core/stall.js';
 import { Controller } from './core/controller.js';
 import { autostartArgv, isAutostartEnabled, setAutostart, startsHidden } from './core/autostart.js';
 import { iconPng } from './icons.js';
@@ -23,6 +24,7 @@ let ctl = null;
 let logger = null;
 let lastOverall = null;
 let quitting = false;
+let lagMonitor = null;
 
 const paths = () => {
   const dir = app.getPath('userData');
@@ -52,6 +54,8 @@ async function start() {
     logger.error('config', `config unreadable, using defaults: ${err.message}`);
     config = loadConfig('/nonexistent');
   }
+  lagMonitor = createLagMonitor(logger);
+  lagMonitor.start();
   ctl = new Controller({ config, logger, controlDir: p.control });
   // Test hook: render light or dark without a desktop theme.
   if (process.env.BB_THEME === 'dark' || process.env.BB_THEME === 'light') nativeTheme.themeSource = process.env.BB_THEME;
@@ -119,7 +123,7 @@ async function smoke(outPrefix) {
 }
 
 function notify(title, body) {
-  if (Notification.isSupported()) new Notification({ title, body, silent: true }).show();
+  if (Notification.isSupported()) timed(logger, `notify "${title}"`, () => new Notification({ title, body, silent: true }).show(), { trace: true });
 }
 
 let lastTrayKey = null;
@@ -131,9 +135,12 @@ function updateTray(snap) {
   const key = JSON.stringify([snap.overall, snap.connected, snap.busy, snap.warnings, snap.host, snap.tunnel.detail, t && [t.connectionsActive, Math.floor((t.bytesUp + t.bytesDown) / 65536)]]);
   if (key === lastTrayKey) return;
   lastTrayKey = key;
-  tray.setImage(icon(snap.overall));
+  // Every call is timed; the begin line is written only on a state transition, where the freeze was seen (BBR-4).
+  const trace = lastOverall !== snap.overall;
+  const step = (label, fn) => timed(logger, label, fn, { trace });
+  step('tray.setImage', () => tray.setImage(icon(snap.overall)));
   const where = snap.host ? ` — ${snap.host}` : '';
-  tray.setToolTip(`browse-bridge: ${snap.label}${where}${snap.busy ? ` (${snap.busy}…)` : ''}`);
+  step('tray.setToolTip', () => tray.setToolTip(`browse-bridge: ${snap.label}${where}${snap.busy ? ` (${snap.busy}…)` : ''}`));
   if (lastOverall && lastOverall !== snap.overall) {
     if (snap.overall === 'ready') notify('browse connected', `Agents on ${snap.host} can use this browser.`);
     else if (lastOverall === 'ready' && ['error', 'needsPairing', 'relayIdle'].includes(snap.overall)) {
@@ -141,7 +148,7 @@ function updateTray(snap) {
     }
   }
   lastOverall = snap.overall;
-  tray.setContextMenu(buildMenu(snap));
+  step('tray.setContextMenu', () => tray.setContextMenu(buildMenu(snap)));
 }
 
 function buildMenu(snap) {
@@ -221,6 +228,7 @@ function showWindow() {
 
 async function quit() {
   quitting = true;
+  lagMonitor?.stop();
   await ctl?.disconnect();
   app.quit();
 }

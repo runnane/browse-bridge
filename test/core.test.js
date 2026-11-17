@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { normalizeConfig, saveConfig, loadConfig, DEFAULTS } from '../src/core/config.js';
 import { Logger, redact } from '../src/core/log.js';
+import { timed, createLagMonitor } from '../src/core/stall.js';
 import { shQuote, shQuotePath, createTransport, sshBrowseArgs, sshScriptArgs } from '../src/core/exec.js';
 import { createCountingProxy, probePort } from '../src/core/proxy.js';
 import { TunnelSupervisor, backoffMs, tunnelArgs } from '../src/core/tunnel.js';
@@ -300,4 +301,54 @@ test('setup verification: only a receiver-side clean read is ok', () => {
   assert.match(ver.join('\n'), /0\.1\.4, expected 0\.1\.3/);
   const garbage = verifySetup(parseSetupOutput('ssh: connect to host dev004 port 22: timed out'), { version: '0.1.3' });
   assert.ok(garbage.length >= 4, garbage.join('\n'));
+});
+
+test('stall: a traced call logs begin before it runs and end with its duration', () => {
+  const log = new Logger();
+  let now = 0;
+  const clock = () => now;
+  let ringDuring = null;
+  const out = timed(log, 'tray.setContextMenu', () => { ringDuring = log.ring.map((e) => e.message); now += 4200; return 'ok'; }, { trace: true, clock });
+  assert.equal(out, 'ok');
+  assert.deepEqual(ringDuring, ['tray.setContextMenu: begin'], 'begin is on record before the call returns');
+  assert.deepEqual(log.ring.map((e) => e.message), ['tray.setContextMenu: begin', 'tray.setContextMenu: end, 4200 ms']);
+  assert.equal(log.ring[1].level, 'warn');
+});
+
+test('stall: an untraced fast call is silent; an untraced slow call logs its end; a throw is logged and rethrown', () => {
+  const log = new Logger();
+  let now = 0;
+  const clock = () => now;
+  timed(log, 'fast', () => { now += 5; }, { clock });
+  assert.equal(log.ring.length, 0);
+  timed(log, 'slow', () => { now += 80; }, { clock });
+  assert.deepEqual(log.ring.map((e) => e.message), ['slow: end, 80 ms']);
+  assert.throws(() => timed(log, 'bad', () => { throw new Error('boom'); }, { clock }), /boom/);
+  assert.match(log.ring.at(-1).message, /bad: threw after 0 ms: boom/);
+});
+
+test('stall: lag monitor warns on a late tick, stays quiet on an on-time one, and is unref\'d and stoppable', () => {
+  const log = new Logger();
+  let now = 1000;
+  let cb = null;
+  let unrefd = false;
+  let cleared = null;
+  const handle = { unref() { unrefd = true; } };
+  const mon = createLagMonitor(log, {
+    intervalMs: 500, thresholdMs: 1000, clock: () => now,
+    setTimer: (fn) => { cb = fn; return handle; },
+    clearTimer: (h) => { cleared = h; },
+  });
+  mon.start();
+  assert.equal(unrefd, true);
+  now += 520; // 20 ms late: below threshold
+  cb();
+  assert.equal(log.ring.length, 0);
+  now += 500 + 4200;
+  cb();
+  assert.equal(log.ring.length, 1);
+  assert.equal(log.ring[0].level, 'warn');
+  assert.equal(log.ring[0].message, 'main process stalled 4200 ms');
+  mon.stop();
+  assert.equal(cleared, handle);
 });
