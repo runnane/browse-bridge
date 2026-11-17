@@ -2,7 +2,14 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 /** The browse version this app installs and expects on the remote host. */
-export const PINNED_BROWSE_VERSION = '0.1.3';
+export const PINNED_BROWSE_VERSION = '0.1.4';
+
+/**
+ * Pins earlier releases of this app wrote into config.json as the default.
+ * A stored value equal to one of these was never a user choice, so it is
+ * dropped on load and the current pin applies.
+ */
+const SUPERSEDED_DEFAULT_PINS = ['0.1.3'];
 
 export const DEFAULTS = Object.freeze({
   /** ssh destination, e.g. "jon@dev004" or an alias from ~/.ssh/config. */
@@ -64,7 +71,9 @@ export function normalizeConfig(raw = {}) {
 
 export function loadConfig(path) {
   try {
-    return normalizeConfig(JSON.parse(readFileSync(path, 'utf8')));
+    const raw = JSON.parse(readFileSync(path, 'utf8'));
+    if (SUPERSEDED_DEFAULT_PINS.includes(raw.browseVersion)) delete raw.browseVersion;
+    return normalizeConfig(raw);
   } catch (err) {
     if (err.code === 'ENOENT') return normalizeConfig({});
     throw err;
@@ -73,9 +82,11 @@ export function loadConfig(path) {
 
 export function saveConfig(path, cfg) {
   const clean = normalizeConfig(cfg);
+  // Persist only what differs from the defaults, so a later default (e.g. a new pin) still applies.
+  const stored = Object.fromEntries(Object.entries(clean).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(DEFAULTS[k])));
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(clean, null, 2)}\n`);
+  writeFileSync(tmp, `${JSON.stringify(stored, null, 2)}\n`);
   renameSync(tmp, path);
   return clean;
 }

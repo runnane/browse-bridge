@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { normalizeConfig, saveConfig, loadConfig, DEFAULTS } from '../src/core/config.js';
@@ -31,6 +31,17 @@ test('config: ports validated, defaults applied, round-trips through disk', () =
   assert.equal(back.localPort, 20000);
   assert.equal(back.host, 'dev004');
   assert.equal(back.innerPort, DEFAULTS.innerPort);
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { host: 'dev004', localPort: 20000 }, 'only non-defaults are stored');
+});
+
+test('config: an older default pin stored by a previous release is dropped; a deliberate pin is kept', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bb-pin-'));
+  const path = join(dir, 'config.json');
+  writeFileSync(path, JSON.stringify({ host: 'dev004', browseVersion: '0.1.3', localPort: 19988 }));
+  assert.equal(loadConfig(path).browseVersion, DEFAULTS.browseVersion);
+  assert.equal(DEFAULTS.browseVersion, '0.1.4');
+  writeFileSync(path, JSON.stringify({ host: 'dev004', browseVersion: '0.1.2' }));
+  assert.equal(loadConfig(path).browseVersion, '0.1.2');
 });
 
 test('log: a pairing code never reaches the file or the ring', () => {

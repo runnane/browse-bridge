@@ -27,7 +27,7 @@ the link (which browse itself does not encrypt) rides inside SSH.
 - **Tunnel, kept up:** `ssh -N -L` with `BatchMode`, `ExitOnForwardFailure`,
   keepalives, and reconnect with backoff (1 s → 30 s). Follows the relay if it
   moves port.
-- **Set up remote host:** one button installs browse **pinned** (0.1.3) into
+- **Set up remote host:** one button installs browse **pinned** (0.1.4) into
   `~/.local` on the remote (no sudo), turns auto-update **off** persistently,
   binds the relay to `127.0.0.1`, restarts it — then **verifies at the remote**
   (version, `autoUpdate.effective`, and that the relay port listens on loopback
@@ -95,7 +95,7 @@ Agents on the remote use it through the `browse` MCP server
 | `innerPort` | 19989 | ssh's forward port (internal) |
 | `remotePort` | 19988 | relay port until status reports the real one |
 | `remoteBrowse` | `$HOME/.local/bin/browse` | browse on the remote |
-| `browseVersion` | 0.1.3 | pinned version setup installs and checks |
+| `browseVersion` | 0.1.4 | pinned version setup installs and checks |
 | `autoConnect` | true | connect when the app starts |
 | `pollSeconds` | 10 | status poll interval |
 | `sshOptions` | `[]` | extra `-o Key=value` options |
