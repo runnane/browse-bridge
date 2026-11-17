@@ -14,7 +14,13 @@ if [ ! -x "$electron" ]; then
   echo "browse-bridge: run 'pnpm install' in $here first" >&2
   exit 1
 fi
-sandbox="$(dirname "$(readlink -f "$here/node_modules/electron/dist/electron" 2>/dev/null || node -e 'process.stdout.write(require("'"$here"'/node_modules/electron"))')")/chrome-sandbox"
+pkg="$(readlink -f "$here/node_modules/electron")"
+if [ ! -x "$pkg/dist/electron" ]; then
+  # pnpm 10 skips Electron's postinstall unless allowlisted; fetch the binary here instead.
+  echo "browse-bridge: downloading the Electron binary (first run)" >&2
+  node "$pkg/install.js"
+fi
+sandbox="$pkg/dist/chrome-sandbox"
 flags=()
 if [ "$(stat -c '%u %a' "$sandbox" 2>/dev/null)" != "0 4755" ]; then
   echo "browse-bridge: $sandbox is not root-owned 4755; starting with --no-sandbox" >&2

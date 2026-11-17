@@ -63,9 +63,8 @@ bin/browse-bridge
 blocks the unprivileged sandbox; the window only loads this app's own local
 page). It prints the `chown`/`chmod` that keeps the sandbox, if you prefer.
 
-If `pnpm install` did not download Electron (`Electron failed to install
-correctly`), your pnpm skipped its build script: run
-`node node_modules/electron/install.js` once.
+On pnpm 10 the install skips Electron's download; `bin/browse-bridge`
+fetches it on first launch (one-off, ~100 MB).
 
 ## First run
 
