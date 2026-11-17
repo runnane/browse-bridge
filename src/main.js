@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, saveConfig } from './core/config.js';
 import { Logger } from './core/log.js';
 import { Controller } from './core/controller.js';
-import { isAutostartEnabled, setAutostart } from './core/autostart.js';
+import { autostartArgv, isAutostartEnabled, setAutostart, startsHidden } from './core/autostart.js';
 import { iconPng } from './icons.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -35,7 +35,7 @@ const paths = () => {
 
 /** The argv autostart re-launches: the packaged binary, or the source checkout's launcher. */
 function launchArgv() {
-  return app.isPackaged ? [process.execPath] : [join(app.getAppPath(), 'bin', 'browse-bridge')];
+  return autostartArgv(app.isPackaged ? [process.execPath] : [join(app.getAppPath(), 'bin', 'browse-bridge')]);
 }
 
 function icon(state) {
@@ -56,8 +56,8 @@ async function start() {
   // Test hook: render light or dark without a desktop theme.
   if (process.env.BB_THEME === 'dark' || process.env.BB_THEME === 'light') nativeTheme.themeSource = process.env.BB_THEME;
 
-  // The tray needs a desktop session (GTK display); the headless smoke run renders the window only.
-  if (!process.env.BB_SMOKE_OUT) {
+  // The tray needs a desktop session (GTK display); the headless test hooks render the window only.
+  if (!process.env.BB_SMOKE_OUT && !process.env.BB_PROBE_WINDOW) {
     tray = new Tray(icon('stopped'));
     // On Linux (StatusNotifierItem) a left click is not reliably delivered, so every control is in the menu too.
     tray.on('click', () => showWindow());
@@ -73,9 +73,21 @@ async function start() {
   updateTray(ctl.snapshot());
   logger.info('app', `started; config ${p.config}`);
 
-  if (!ctl.configured) showWindow();
-  else if (config.autoConnect) ctl.connect();
+  // Keep an existing login entry in the current form (earlier releases wrote it without --hidden).
+  if (isAutostartEnabled()) setAutostart(true, launchArgv());
+  // A launch by hand shows the window; only the login autostart (--hidden) starts in the tray.
+  if (!startsHidden(process.argv) || !ctl.configured) showWindow();
+  if (ctl.configured && config.autoConnect) ctl.connect();
   if (process.env.BB_SMOKE_OUT) smoke(process.env.BB_SMOKE_OUT);
+  if (process.env.BB_PROBE_WINDOW) probeWindow(process.env.BB_PROBE_WINDOW);
+}
+
+/** Test hook: after start-up settles, record whether a window was opened, then quit. */
+async function probeWindow(outFile) {
+  const { writeFileSync } = await import('node:fs');
+  await new Promise((r) => setTimeout(r, 3000));
+  writeFileSync(outFile, JSON.stringify({ window: Boolean(win), visible: Boolean(win?.isVisible()), argv: process.argv.slice(1) }));
+  await quit();
 }
 
 /**

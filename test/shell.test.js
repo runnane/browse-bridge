@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { iconPng, ICON_STATES } from '../src/icons.js';
-import { autostartPath, desktopEntry, isAutostartEnabled, setAutostart } from '../src/core/autostart.js';
+import { autostartArgv, autostartPath, desktopEntry, isAutostartEnabled, setAutostart, startsHidden } from '../src/core/autostart.js';
 import { OVERALL } from '../src/core/controller.js';
 
 test('icons: every overall state has a valid PNG, and states differ in shape, not only colour', () => {
@@ -41,4 +41,13 @@ test('autostart: XDG desktop entry quotes paths with spaces and toggles cleanly'
   setAutostart(false, [], env);
   assert.equal(isAutostartEnabled(env), false);
   assert.match(desktopEntry(['a$b']), /Exec="a\\\$b"/);
+});
+
+test('autostart: the login entry starts hidden; a launch by hand does not', () => {
+  const argv = autostartArgv(['/home/jon/dev/browse-bridge/bin/browse-bridge']);
+  assert.deepEqual(argv, ['/home/jon/dev/browse-bridge/bin/browse-bridge', '--hidden']);
+  assert.match(desktopEntry(argv), /^Exec=\/home\/jon\/dev\/browse-bridge\/bin\/browse-bridge --hidden$/m);
+  assert.equal(startsHidden(['electron', '/app', '--hidden']), true);
+  assert.equal(startsHidden(['electron', '/app']), false, 'a manual launch shows the window');
+  assert.equal(startsHidden(['electron', '/app', '--no-sandbox']), false);
 });

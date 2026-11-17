@@ -28,6 +28,17 @@ export function desktopEntry(execArgv) {
   ].join('\n');
 }
 
+/** The flag the login autostart passes so the app starts in the tray without a window. */
+export const HIDDEN_FLAG = '--hidden';
+
+export function autostartArgv(launcher) {
+  return [...launcher, HIDDEN_FLAG];
+}
+
+export function startsHidden(argv) {
+  return argv.includes(HIDDEN_FLAG);
+}
+
 export function isAutostartEnabled(env = process.env) {
   return existsSync(autostartPath(env));
 }
