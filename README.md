@@ -48,13 +48,13 @@ the link (which browse itself does not encrypt) rides inside SSH.
 
 ## Install (on the machine with the browser)
 
-Requires Node ≥ 22, pnpm, and key-based ssh to the remote host (the app never
+Requires Node ≥ 22 (npm or pnpm both work), and key-based ssh to the remote host (the app never
 prompts for a password — load your key into the agent or set `IdentityFile`).
 
 ```bash
 git clone git@github.com:runnane/browse-bridge.git ~/dev/browse-bridge
 cd ~/dev/browse-bridge
-pnpm install
+npm install        # or: pnpm install
 bin/browse-bridge
 ```
 
