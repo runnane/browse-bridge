@@ -28,11 +28,14 @@ export class Logger {
     return () => this.listeners.delete(fn);
   }
 
-  log(level, source, message) {
+  /** `host` tags the line with the host it is about (null for app-wide lines). */
+  log(level, source, message, host = null) {
     const entry = { ts: new Date().toISOString(), level, source, message: redact(message) };
+    if (host != null) entry.host = redact(host);
     this.ring.push(entry);
     if (this.ring.length > this.ringSize) this.ring.splice(0, this.ring.length - this.ringSize);
-    const line = `${entry.ts} ${level.toUpperCase().padEnd(5)} [${source}] ${entry.message}\n`;
+    const tag = entry.host != null ? `${entry.host}/${source}` : source;
+    const line = `${entry.ts} ${level.toUpperCase().padEnd(5)} [${tag}] ${entry.message}\n`;
     if (this.echo) process.stderr.write(line);
     if (this.file) {
       try {
@@ -49,4 +52,16 @@ export class Logger {
   info(source, message) { return this.log('info', source, message); }
   warn(source, message) { return this.log('warn', source, message); }
   error(source, message) { return this.log('error', source, message); }
+
+  /** A logger with the same interface whose every line is tagged with one host id. */
+  forHost(host) {
+    const log = (level, source, message) => this.log(level, source, message, host);
+    return {
+      host,
+      log,
+      info: (source, message) => log('info', source, message),
+      warn: (source, message) => log('warn', source, message),
+      error: (source, message) => log('error', source, message),
+    };
+  }
 }

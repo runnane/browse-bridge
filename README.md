@@ -86,19 +86,57 @@ Agents on the remote use it through the `browse` MCP server
 
 ## Config
 
-`~/.config/browse-bridge/config.json` (written by the Settings form):
+`~/.config/browse-bridge/config.json` (written by the Settings form) holds a
+**list of hosts**, each bridged on its own at the same time, plus two app-wide
+settings:
+
+```json
+{
+  "pollSeconds": 10,
+  "hosts": [
+    { "id": "host-1", "host": "jon@dev004" },
+    { "id": "build", "name": "build box", "host": "jon@build01", "localPort": 19990, "innerPort": 19991 }
+  ]
+}
+```
+
+Only values that differ from the defaults are stored, so a later default (for
+example a new browse pin) still applies.
+
+App-wide:
 
 | key | default | meaning |
 | --- | --- | --- |
+| `browseVersion` | 0.1.4 | pinned version setup installs and checks |
+| `pollSeconds` | 10 | status poll interval |
+
+Per host (each entry in `hosts`):
+
+| key | default | meaning |
+| --- | --- | --- |
+| `id` | `host-1`, `host-2`, … | lower-case id; tags that host's log lines |
+| `name` | — | display name |
 | `host` | — | ssh destination |
-| `localPort` | 19988 | what the extension pairs with (`localhost:<port>`) |
-| `innerPort` | 19989 | ssh's forward port (internal) |
+| `localPort` | 19988, 19990, … | what the extension pairs with (`localhost:<port>`) |
+| `innerPort` | 19989, 19991, … | ssh's forward port (internal) |
 | `remotePort` | 19988 | relay port until status reports the real one |
 | `remoteBrowse` | `$HOME/.local/bin/browse` | browse on the remote |
-| `browseVersion` | 0.1.4 | pinned version setup installs and checks |
 | `autoConnect` | true | connect when the app starts |
-| `pollSeconds` | 10 | status poll interval |
 | `sshOptions` | `[]` | extra `-o Key=value` options |
+
+A host without ports gets the first free pair (19988/19989, then 19990/19991, …).
+Ports a host has are never moved, so removing one host leaves the others'
+pairing addresses alone. Two hosts that would bind the same local port
+(`localPort` or `innerPort`), or that share an `id`, are refused when the
+config is loaded or saved.
+
+A browser profile pairs with **one** host at a time (the browse extension
+keeps one relay address); use a second profile or browser for a second host.
+For now the window and tray show and edit the **first** host only.
+
+**Migration:** a config from an earlier release (top-level `host`,
+`localPort`, … and no `hosts`) loads as a one-host list (`id` `host-1`) with
+the same values. The file is rewritten in the list form on the next Save.
 
 ## Development
 

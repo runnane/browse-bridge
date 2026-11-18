@@ -1,10 +1,10 @@
 import { app, BrowserWindow, Menu, Notification, Tray, clipboard, ipcMain, nativeImage, nativeTheme, shell } from 'electron';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, saveConfig } from './core/config.js';
+import { loadConfig, normalizeAppConfig, saveConfig } from './core/config.js';
 import { Logger } from './core/log.js';
 import { timed, createLagMonitor } from './core/stall.js';
-import { Controller } from './core/controller.js';
+import { HostManager } from './core/hosts.js';
 import { autostartArgv, isAutostartEnabled, setAutostart, startsHidden } from './core/autostart.js';
 import { iconPng } from './icons.js';
 
@@ -20,7 +20,9 @@ if (!app.requestSingleInstanceLock()) {
 
 let tray = null;
 let win = null;
-let ctl = null;
+let hosts = null;
+/** The first host's controller. Looked up on every use: a changed host gets a new controller. */
+const ctl = () => hosts.primary();
 let logger = null;
 let lastOverall = null;
 let quitting = false;
@@ -54,9 +56,11 @@ async function start() {
     logger.error('config', `config unreadable, using defaults: ${err.message}`);
     config = loadConfig('/nonexistent');
   }
+  // The window and tray drive the first host (BBR-13/BBR-14 add the rest); an empty list gets a blank one in memory.
+  if (!config.hosts.length) config = normalizeAppConfig({ ...config, hosts: [{}] });
   lagMonitor = createLagMonitor(logger);
   lagMonitor.start();
-  ctl = new Controller({ config, logger, controlDir: p.control });
+  hosts = new HostManager({ logger, controlDir: p.control });
   // Test hook: render light or dark without a desktop theme.
   if (process.env.BB_THEME === 'dark' || process.env.BB_THEME === 'light') nativeTheme.themeSource = process.env.BB_THEME;
 
@@ -67,21 +71,23 @@ async function start() {
     tray.on('click', () => showWindow());
   }
 
-  ctl.on('change', (snap) => {
+  hosts.on('change', (snap) => {
+    if (snap.id !== hosts.ids()[0]) return;
     updateTray(snap);
     win?.webContents.send('state', snap);
   });
   logger.onEntry((entry) => win?.webContents.send('log', entry));
 
+  // Creates the controllers and connects the hosts with autoConnect on.
+  await hosts.apply(config);
   registerIpc();
-  updateTray(ctl.snapshot());
+  updateTray(ctl().snapshot());
   logger.info('app', `started; config ${p.config}`);
 
   // Keep an existing login entry in the current form (earlier releases wrote it without --hidden).
   if (isAutostartEnabled()) setAutostart(true, launchArgv());
   // A launch by hand shows the window; only the login autostart (--hidden) starts in the tray.
-  if (!startsHidden(process.argv) || !ctl.configured) showWindow();
-  if (ctl.configured && config.autoConnect) ctl.connect();
+  if (!startsHidden(process.argv) || !ctl().configured) showWindow();
   if (process.env.BB_SMOKE_OUT) smoke(process.env.BB_SMOKE_OUT);
   if (process.env.BB_PROBE_WINDOW) probeWindow(process.env.BB_PROBE_WINDOW);
 }
@@ -107,8 +113,8 @@ async function smoke(outPrefix) {
   win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 3) errors.push(e.message); });
   await new Promise((r) => win.webContents.once('did-finish-load', r));
   if (process.env.BB_SMOKE_PAIR) {
-    await ctl.setupRemote();
-    await ctl.pair();
+    await ctl().setupRemote();
+    await ctl().pair();
   }
   await new Promise((r) => setTimeout(r, 2500));
   const text = await win.webContents.executeJavaScript('document.body.innerText');
@@ -118,7 +124,7 @@ async function smoke(outPrefix) {
     await new Promise((r) => setTimeout(r, i === 1 ? 1500 : 400));
     writeFileSync(`${outPrefix}-${tab}.png`, (await win.webContents.capturePage()).toPNG());
   }
-  writeFileSync(`${outPrefix}.json`, JSON.stringify({ text, errors, tray: Boolean(tray), snapshot: ctl.snapshot() }, null, 2));
+  writeFileSync(`${outPrefix}.json`, JSON.stringify({ text, errors, tray: Boolean(tray), snapshot: ctl().snapshot() }, null, 2));
   await quit();
 }
 
@@ -161,11 +167,11 @@ function buildMenu(snap) {
     ...snap.warnings.map((w) => ({ label: `⚠ ${w}`, enabled: false })),
     { type: 'separator' },
     connected
-      ? { label: 'Disconnect', click: () => ctl.disconnect() }
-      : { label: 'Connect', enabled: ctl.configured, click: () => ctl.connect() },
-    { label: 'Pair browser…', enabled: ctl.configured && !busy, click: () => { showWindow(); ctl.pair().catch(report); } },
-    { label: 'Start relay', enabled: ctl.configured && !busy, click: () => ctl.startRelay().catch(report) },
-    { label: 'Set up remote host', enabled: ctl.configured && !busy, click: () => { showWindow(); ctl.setupRemote().catch(report); } },
+      ? { label: 'Disconnect', click: () => ctl().disconnect() }
+      : { label: 'Connect', enabled: ctl().configured, click: () => ctl().connect() },
+    { label: 'Pair browser…', enabled: ctl().configured && !busy, click: () => { showWindow(); ctl().pair().catch(report); } },
+    { label: 'Start relay', enabled: ctl().configured && !busy, click: () => ctl().startRelay().catch(report) },
+    { label: 'Set up remote host', enabled: ctl().configured && !busy, click: () => { showWindow(); ctl().setupRemote().catch(report); } },
     { type: 'separator' },
     { label: 'Show window', click: () => showWindow() },
     { label: 'Open log file', click: () => shell.openPath(paths().log) },
@@ -173,7 +179,7 @@ function buildMenu(snap) {
       label: 'Start at login',
       type: 'checkbox',
       checked: isAutostartEnabled(),
-      click: (item) => { setAutostart(item.checked, launchArgv()); lastTrayKey = null; updateTray(ctl.snapshot()); },
+      click: (item) => { setAutostart(item.checked, launchArgv()); lastTrayKey = null; updateTray(ctl().snapshot()); },
     },
     { type: 'separator' },
     { label: 'Quit', click: () => quit() },
@@ -229,7 +235,7 @@ function showWindow() {
 async function quit() {
   quitting = true;
   lagMonitor?.stop();
-  await ctl?.disconnect();
+  await hosts?.stopAll();
   app.quit();
 }
 
@@ -238,22 +244,22 @@ app.on('window-all-closed', () => {});
 app.on('before-quit', () => { quitting = true; });
 
 function registerIpc() {
-  ipcMain.handle('state', () => ctl.snapshot());
+  ipcMain.handle('state', () => ctl().snapshot());
   ipcMain.handle('log', () => logger.ring);
-  ipcMain.handle('connect', () => ctl.connect());
-  ipcMain.handle('disconnect', () => ctl.disconnect());
-  ipcMain.handle('setup', () => ctl.setupRemote());
-  ipcMain.handle('pair', () => ctl.pair());
-  ipcMain.handle('startRelay', () => ctl.startRelay());
-  ipcMain.handle('relayLog', () => ctl.relayLog(200));
+  ipcMain.handle('connect', () => ctl().connect());
+  ipcMain.handle('disconnect', () => ctl().disconnect());
+  ipcMain.handle('setup', () => ctl().setupRemote());
+  ipcMain.handle('pair', () => ctl().pair());
+  ipcMain.handle('startRelay', () => ctl().startRelay());
+  ipcMain.handle('relayLog', () => ctl().relayLog(200));
   ipcMain.handle('copy', (_e, text) => clipboard.writeText(String(text)));
   ipcMain.handle('openLogFile', () => shell.openPath(paths().log));
   ipcMain.handle('autostart', () => isAutostartEnabled());
   ipcMain.handle('setAutostart', (_e, on) => setAutostart(Boolean(on), launchArgv()));
   ipcMain.handle('saveConfig', async (_e, raw) => {
-    const clean = saveConfig(paths().config, { ...ctl.cfg, ...raw });
+    // The Settings form edits the first host; the others are kept as they are.
+    const clean = await hosts.editHost(hosts.ids()[0], raw, (cfg) => saveConfig(paths().config, cfg));
     logger.info('config', `saved (host ${clean.host || '—'}, local port ${clean.localPort})`);
-    await ctl.reconfigure(clean);
     return clean;
   });
 }

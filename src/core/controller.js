@@ -84,6 +84,9 @@ export class Controller extends EventEmitter {
       fault: this.fault,
     });
     return {
+      /** The host entry's id and name (absent for a bare single config, e.g. in tests). */
+      id: this.cfg.id ?? null,
+      name: this.cfg.name ?? '',
       overall,
       label: OVERALL[overall],
       host: this.cfg.transport === 'local' ? '(local)' : this.cfg.host,

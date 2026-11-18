@@ -230,7 +230,7 @@ function drawChart() {
 function logLine(e) {
   const div = document.createElement('div');
   div.className = `lvl-${e.level}`;
-  div.textContent = `${e.ts.slice(11, 19)}  ${e.level.padEnd(5)}  ${e.source.padEnd(7)}  ${e.message}`;
+  div.textContent = `${e.ts.slice(11, 19)}  ${e.level.padEnd(5)}  ${(e.host ? `${e.host}/${e.source}` : e.source).padEnd(7)}  ${e.message}`;
   return div;
 }
 

@@ -26,13 +26,14 @@ test('config: ports validated, defaults applied, round-trips through disk', () =
   assert.throws(() => normalizeConfig({ sshOptions: ['nokey'] }), /Key=value/);
   const dir = mkdtempSync(join(tmpdir(), 'bb-cfg-'));
   const path = join(dir, 'config.json');
-  assert.deepEqual(loadConfig(path), normalizeConfig({}));
-  saveConfig(path, { host: 'dev004', localPort: '20000' });
-  const back = loadConfig(path);
+  const fresh = loadConfig(path);
+  assert.deepEqual(fresh.hosts.map((h) => [h.id, h.host, h.localPort, h.innerPort]), [['host-1', '', 19988, 19989]], 'no file: one unconfigured host');
+  saveConfig(path, { hosts: [{ id: 'host-1', host: 'dev004', localPort: '20000' }] });
+  const back = loadConfig(path).hosts[0];
   assert.equal(back.localPort, 20000);
   assert.equal(back.host, 'dev004');
   assert.equal(back.innerPort, DEFAULTS.innerPort);
-  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { host: 'dev004', localPort: 20000 }, 'only non-defaults are stored');
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { hosts: [{ id: 'host-1', host: 'dev004', localPort: 20000 }] }, 'only non-defaults are stored');
 });
 
 test('config: an older default pin stored by a previous release is dropped; a deliberate pin is kept', () => {
@@ -40,6 +41,8 @@ test('config: an older default pin stored by a previous release is dropped; a de
   const path = join(dir, 'config.json');
   writeFileSync(path, JSON.stringify({ host: 'dev004', browseVersion: '0.1.3', localPort: 19988 }));
   assert.equal(loadConfig(path).browseVersion, DEFAULTS.browseVersion);
+  writeFileSync(path, JSON.stringify({ browseVersion: '0.1.3', hosts: [{ id: 'a', host: 'dev004' }] }));
+  assert.equal(loadConfig(path).browseVersion, DEFAULTS.browseVersion, 'also in the host-list shape');
   assert.equal(DEFAULTS.browseVersion, '0.1.4');
   writeFileSync(path, JSON.stringify({ host: 'dev004', browseVersion: '0.1.2' }));
   assert.equal(loadConfig(path).browseVersion, '0.1.2');
