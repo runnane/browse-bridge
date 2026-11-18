@@ -42,7 +42,19 @@ signal that pid. Never kill by name. A leaked ssh ControlMaster shows up as
   the window only, and skips the tray. `BB_THEME=dark|light`,
   `BB_SMOKE_SIZE=WxH` and `BB_SMOKE_PAIR=1` (needs a local relay config) vary
   the render. It writes `<prefix>-<tab>.png` and `<prefix>.json` (any console
-  errors are listed there).
+  errors are listed there). With two or more hosts configured it also selects
+  the second host and writes `<prefix>-host2.png`, `<prefix>-host2-log.png`
+  and `second` (that render's text) in the JSON. `BB_SMOKE_INVALID=1` submits
+  an Add Host form whose id clashes with the first host's and records the
+  inline error under `invalid`; the config refuses it before writing.
+- **Render with a throwaway config**, never your own: write
+  `<tmp>/xdg/browse-bridge/config.json` (hosts with `autoConnect: false` and
+  `.invalid` ssh hosts) and run with `XDG_CONFIG_HOME=<tmp>/xdg HOME=<tmp>/home`.
+  The app log's `started; config <path>` line shows which file was read.
+- **The window's renderer is an ES module** (`<script type="module">`), so it
+  shares `src/ui/viewmodel.js` with the tests. If the module fails to load,
+  nothing renders and `errors` may still be empty. Check that `text` shows
+  host data, not just that `errors` is `[]`.
 - **The real dev004 tunnel and real Edge pairing.** Neither is reachable from
   the dev box. The owner verifies those.
 

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, normalizeAppConfig, saveConfig } from './core/config.js';
 import { Logger } from './core/log.js';
 import { timed, createLagMonitor } from './core/stall.js';
-import { HostManager } from './core/hosts.js';
+import { HOST_ACTIONS, HostManager, runHostAction } from './core/hosts.js';
 import { autostartArgv, isAutostartEnabled, setAutostart, startsHidden } from './core/autostart.js';
 import { iconPng } from './icons.js';
 
@@ -72,9 +72,9 @@ async function start() {
   }
 
   hosts.on('change', (snap) => {
-    if (snap.id !== hosts.ids()[0]) return;
-    updateTray(snap);
+    // The window shows every host; the tray still follows the first one (BBR-14).
     win?.webContents.send('state', snap);
+    if (snap.id === hosts.ids()[0]) updateTray(snap);
   });
   logger.onEntry((entry) => win?.webContents.send('log', entry));
 
@@ -119,12 +119,36 @@ async function smoke(outPrefix) {
   await new Promise((r) => setTimeout(r, 2500));
   const text = await win.webContents.executeJavaScript('document.body.innerText');
   writeFileSync(`${outPrefix}.png`, (await win.webContents.capturePage()).toPNG());
+  const js = (code) => win.webContents.executeJavaScript(code);
+  const shot = async (name, ms = 400) => {
+    await new Promise((r) => setTimeout(r, ms));
+    writeFileSync(`${outPrefix}-${name}.png`, (await win.webContents.capturePage()).toPNG());
+  };
   for (const [i, tab] of ['status', 'traffic', 'log', 'settings'].entries()) {
-    await win.webContents.executeJavaScript(`document.querySelector('[data-tab=${tab}]').click(); document.getElementById('pairDialog').open && document.getElementById('btnPairClose').click();`);
-    await new Promise((r) => setTimeout(r, i === 1 ? 1500 : 400));
-    writeFileSync(`${outPrefix}-${tab}.png`, (await win.webContents.capturePage()).toPNG());
+    await js(`document.querySelector('[data-tab=${tab}]').click(); document.getElementById('pairDialog').open && document.getElementById('btnPairClose').click();`);
+    await shot(tab, i === 1 ? 1500 : 400);
   }
-  writeFileSync(`${outPrefix}.json`, JSON.stringify({ text, errors, tray: Boolean(tray), snapshot: ctl().snapshot() }, null, 2));
+  // With more than one host: select the second, and show its status and its own log.
+  let second = null;
+  const ids = hosts.ids();
+  if (ids.length > 1) {
+    await js(`document.querySelector('[data-host="${ids[1]}"]').click(); document.querySelector('[data-tab=status]').click();`);
+    await shot('host2');
+    second = await js('document.body.innerText');
+    await js(`document.querySelector('[data-tab=log]').click();`);
+    await shot('host2-log');
+  }
+  // BB_SMOKE_INVALID=1: submit an Add Host form whose id clashes with the first host's, and record the inline error.
+  // The config refuses it before writing anything.
+  let invalid = null;
+  if (process.env.BB_SMOKE_INVALID) {
+    await js(`document.querySelector('[data-tab=settings]').click(); document.getElementById('btnAddHost').click();
+      const f = document.getElementById('settings'); f.hostId.value = ${JSON.stringify(ids[0])}; f.host.value = 'jon@new.invalid';
+      f.dispatchEvent(new Event('input')); f.requestSubmit();`);
+    await shot('invalid', 800);
+    invalid = await js(`[...document.querySelectorAll('.field-error:not([hidden]), #formError:not([hidden])')].map((e) => (e.id || '') + ': ' + e.textContent)`);
+  }
+  writeFileSync(`${outPrefix}.json`, JSON.stringify({ text, second, invalid, errors, tray: Boolean(tray), snapshot: hosts.snapshot() }, null, 2));
   await quit();
 }
 
@@ -133,9 +157,15 @@ function notify(title, body) {
 }
 
 let lastTrayKey = null;
+let trayHostId = null;
 
 function updateTray(snap) {
   if (!tray) return;
+  // Removing the first host hands the tray to the next one: that is not a connect or disconnect to notify about.
+  if (snap.id !== trayHostId) {
+    trayHostId = snap.id;
+    lastOverall = null;
+  }
   // Proxy events fire on every extension retry; rebuilding the menu that often replaces it under the cursor.
   const t = snap.traffic;
   const key = JSON.stringify([snap.overall, snap.connected, snap.busy, snap.warnings, snap.host, snap.tunnel.detail, t && [t.connectionsActive, Math.floor((t.bytesUp + t.bytesDown) / 65536)]]);
@@ -203,9 +233,10 @@ function showWindow() {
     return;
   }
   win = new BrowserWindow({
-    width: 720,
-    height: 520,
-    minWidth: 520,
+    // Wide enough for the host list beside the tabs.
+    width: 880,
+    height: 540,
+    minWidth: 600,
     minHeight: 420,
     useContentSize: true,
     title: 'browse-bridge',
@@ -243,23 +274,38 @@ async function quit() {
 app.on('window-all-closed', () => {});
 app.on('before-quit', () => { quitting = true; });
 
+/** The tray follows the first host (BBR-14 makes it per host); after an add or remove that may be another host. */
+function refreshTray() {
+  lastTrayKey = null;
+  updateTray(ctl().snapshot());
+}
+
 function registerIpc() {
-  ipcMain.handle('state', () => ctl().snapshot());
+  const save = (cfg) => saveConfig(paths().config, cfg);
+  ipcMain.handle('state', () => hosts.snapshot());
   ipcMain.handle('log', () => logger.ring);
-  ipcMain.handle('connect', () => ctl().connect());
-  ipcMain.handle('disconnect', () => ctl().disconnect());
-  ipcMain.handle('setup', () => ctl().setupRemote());
-  ipcMain.handle('pair', () => ctl().pair());
-  ipcMain.handle('startRelay', () => ctl().startRelay());
-  ipcMain.handle('relayLog', () => ctl().relayLog(200));
+  // Every per-host action names its host; an unknown id is an error, never the first host.
+  for (const action of Object.keys(HOST_ACTIONS)) {
+    ipcMain.handle(action, (_e, id) => runHostAction(hosts, action, id));
+  }
   ipcMain.handle('copy', (_e, text) => clipboard.writeText(String(text)));
   ipcMain.handle('openLogFile', () => shell.openPath(paths().log));
   ipcMain.handle('autostart', () => isAutostartEnabled());
   ipcMain.handle('setAutostart', (_e, on) => setAutostart(Boolean(on), launchArgv()));
-  ipcMain.handle('saveConfig', async (_e, raw) => {
-    // The Settings form edits the first host; the others are kept as they are.
-    const clean = await hosts.editHost(hosts.ids()[0], raw, (cfg) => saveConfig(paths().config, cfg));
-    logger.info('config', `saved (host ${clean.host || '—'}, local port ${clean.localPort})`);
+  ipcMain.handle('saveConfig', async (_e, id, raw) => {
+    const clean = await hosts.editHost(id, raw, save);
+    logger.info('config', `saved host ${id} (${clean.host || '—'}, local port ${clean.localPort})`);
     return clean;
+  });
+  ipcMain.handle('addHost', async (_e, raw) => {
+    const clean = await hosts.addHost(raw, save);
+    logger.info('config', `added host ${clean.id} (${clean.host || '—'}, local port ${clean.localPort})`);
+    refreshTray();
+    return clean;
+  });
+  ipcMain.handle('removeHost', async (_e, id) => {
+    await hosts.removeHost(id, save);
+    refreshTray();
+    return hosts.snapshot();
   });
 }

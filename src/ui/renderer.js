@@ -1,38 +1,37 @@
 /* global bridge */
+import {
+  AGGREGATE_CLASS, AGGREGATE_GLYPH, GLYPH, cleanError, errorField, fmtBytes, fmtDuration, fmtRate,
+  hostById, hostRows, hostTitle, logForHost, logText, pairingView, parseHostForm, pickSelected, withHostSnapshot,
+} from './viewmodel.js';
+
 const $ = (id) => document.getElementById(id);
-
-// Each state has a glyph and a word, so meaning never rides on colour alone.
-const GLYPH = {
-  ready: '●', warning: '◉', needsPairing: '◎', relayIdle: '◎', error: '✕',
-  connecting: '○', unknown: '?', stopped: '■', unconfigured: '■',
-};
 const TABS = ['status', 'traffic', 'log', 'settings'];
+const FIELD_ERRORS = { id: 'errId', host: 'errHost', localPort: 'errLocalPort', sshOptions: 'errSshOptions' };
+const FIELD_INPUTS = { id: 'fId', host: 'fHost', localPort: 'fPort', sshOptions: 'fOpts' };
 
-let snap = null;
+/** HostManager snapshot: { overall, label, hosts: [per-host snapshot] }. */
+let state = null;
+/** The host every view and action is about. */
+let selectedId = null;
+/** What the Settings form holds: an existing host (`id`) or a new one (`adding`). */
+let form = { adding: false, id: null };
 let settingsDirty = false;
-let dismissedPair = null;
-let logView = 'app';
+/** Pairing codes the user closed, any host's: a closed dialog never comes back, and never brings another's back. */
+const dismissedPairs = new Set();
+/** The host list as last drawn; rebuilt only when it changes, so focus and clicks survive the 1 s refresh. */
+let hostListKey = null;
+/** The Log tab shows a placeholder instead of lines. */
+let logPlaceholder = false;
+/** "host" (the selected host's lines), "all", or "relay" (the selected host's remote relay log). */
+let logView = 'host';
 const appLog = [];
-const samples = []; // { at, up, down } once a second, for the rate chart
-const flash = []; // transient message bars: { kind, text, at }
+/** Per host id: { at, up, down } once a second, for the rate and the chart. */
+const samples = new Map();
+const flash = []; // transient message bars: { kind, text, el }
 
-// ---------- formatting ----------
-
-function fmtBytes(n) {
-  if (n == null) return '—';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 ** 2).toFixed(1)} MB`;
-}
-const fmtRate = (n) => `${fmtBytes(Math.round(n))}/s`;
 const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—');
-function fmtDuration(ms) {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
-  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-}
 const yesNo = (v, yes, no) => (v === true ? yes : v === false ? no : 'unknown');
+const selected = () => hostById(state, selectedId);
 
 // ---------- tabs ----------
 
@@ -67,40 +66,99 @@ function message(kind, text, { dismissable = true } = {}) {
 
 function addFlash(kind, text) {
   flash.splice(0, flash.length); // one action result at a time
-  const el = message(kind, text);
-  flash.push({ el, kind, text });
+  flash.push({ el: message(kind, text), kind, text });
   renderMessages();
 }
 
 function renderMessages() {
-  const box = $('messages');
-  const bars = [...flash.map((f) => f.el)];
-  if (snap) {
-    if (snap.overall === 'unconfigured') bars.push(message('info', 'Set the SSH host in Settings to get started.', { dismissable: false }));
-    for (const w of snap.warnings) bars.push(message('warn', w, { dismissable: false }));
+  const bars = flash.map((f) => f.el);
+  const s = selected();
+  if (s && !form.adding) {
+    if (s.overall === 'unconfigured') bars.push(message('info', `Set the SSH host for ${hostTitle(s)} in Settings to get started.`, { dismissable: false }));
+    for (const w of s.warnings) bars.push(message('warn', `${hostTitle(s)}: ${w}`, { dismissable: false }));
   }
-  box.replaceChildren(...bars);
+  $('messages').replaceChildren(...bars);
+}
+
+// ---------- host list ----------
+
+function renderHostList() {
+  // The selected row stays highlighted while adding a host: the toolbar still acts on it.
+  const rows = hostRows(state, selectedId);
+  const key = JSON.stringify(rows);
+  if (key === hostListKey) return;
+  hostListKey = key;
+  const focused = document.activeElement?.dataset?.host;
+  const items = rows.map((r) => {
+    const li = document.createElement('li');
+    li.className = 'hostrow';
+    li.dataset.host = r.id;
+    li.tabIndex = 0;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(r.selected));
+    li.title = `${r.title}: ${r.label} — ${r.host}, pairs with ${r.address}`;
+    const glyph = Object.assign(document.createElement('span'), { className: `glyph s-${r.overall}`, textContent: r.glyph });
+    const name = Object.assign(document.createElement('span'), { className: 'hostname', textContent: r.title });
+    const label = Object.assign(document.createElement('span'), { className: 'hostsub', textContent: r.label });
+    const host = Object.assign(document.createElement('span'), { className: 'hostsub mono', textContent: r.host });
+    const address = Object.assign(document.createElement('span'), { className: 'hostsub mono', textContent: r.address });
+    li.append(glyph, name, label, host, address);
+    li.onclick = () => select(r.id);
+    li.onkeydown = (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); select(r.id); }
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        const next = ev.key === 'ArrowDown' ? li.nextElementSibling : li.previousElementSibling;
+        if (next) { select(next.dataset.host); $('hostList').querySelector(`[data-host="${next.dataset.host}"]`)?.focus(); }
+      }
+    };
+    return li;
+  });
+  $('hostList').replaceChildren(...items);
+  // A row's state changed under the keyboard focus: keep the focus on the same host.
+  if (focused) $('hostList').querySelector(`[data-host="${focused}"]`)?.focus();
+}
+
+function select(id) {
+  const changed = id !== selectedId || form.adding;
+  selectedId = id;
+  if (!changed) return;
+  form = { adding: false, id };
+  settingsDirty = false;
+  flash.splice(0, flash.length);
+  render();
+  fillSettings(selected()?.config);
+  showLog(logView);
 }
 
 // ---------- render ----------
 
-function render(s) {
-  snap = s;
+function render() {
+  if (!state) return;
+  selectedId = pickSelected(state.hosts, selectedId);
+  renderHostList();
+  const s = selected();
+  const aggregate = state.overall;
+  document.title = `browse-bridge — ${state.label}`;
+  $('sbGlyph').textContent = AGGREGATE_GLYPH[aggregate] ?? '?';
+  $('sbGlyph').className = `glyph s-${AGGREGATE_CLASS[aggregate] ?? 'unknown'}`;
+  $('sbLabel').textContent = state.hosts.length > 1 ? state.label : (s?.label ?? state.label);
+  if (!s) return;
+
   const g = GLYPH[s.overall] ?? '?';
-  for (const [glyphId, labelId] of [['pillGlyph', 'pillLabel'], ['glyph', 'label'], ['sbGlyph', 'sbLabel']]) {
+  for (const [glyphId, labelId] of [['pillGlyph', 'pillLabel'], ['glyph', 'label']]) {
     $(glyphId).textContent = g;
     $(glyphId).className = `glyph s-${s.overall}`;
-    $(labelId).textContent = s.label;
+    $(labelId).textContent = `${hostTitle(s)}: ${s.label}`;
   }
   $('pill').className = `pill s-${s.overall}`;
   $('label').className = `s-${s.overall}`;
-  document.title = `browse-bridge — ${s.label}`;
 
   const configured = s.overall !== 'unconfigured';
   $('btnConnect').querySelector('span').textContent = s.connected ? 'Disconnect' : 'Connect';
   $('btnConnect').disabled = !configured;
   for (const id of ['btnPair', 'btnSetup', 'btnRelay']) $(id).disabled = !configured || Boolean(s.busy);
-  if (s.busy) $('sbLabel').textContent = `${s.busy}…`;
+  if (s.busy) $('pillLabel').textContent = `${hostTitle(s)}: ${s.busy}…`;
 
   // Status
   $('host').textContent = s.host || 'not set';
@@ -110,17 +168,17 @@ function render(s) {
     ? `${yesNo(st.relayRunning, 'running', 'not running')}${st.relayPort ? ` on remote port ${st.relayPort}` : ''}${st.relayVersion ? ` · browse ${st.relayVersion}` : ''}`
     : (s.statusError ? `unknown — ${s.statusError}` : 'unknown');
   $('browser').textContent = st
-    ? `${yesNo(st.extensionConnected, 'connected', 'not connected')}${st.browsers != null ? ` · ${st.browsers} paired` : ''}`
-    : 'unknown';
+    ? `${yesNo(st.extensionConnected, 'connected', 'not connected')}${st.browsers != null ? ` · ${st.browsers} paired` : ''} · pairs with localhost:${s.localPort}`
+    : `unknown · pairs with localhost:${s.localPort}`;
   $('tabs').textContent = st ? `${st.tabs ?? 'unknown'} open · ${st.activeTargets ?? 'unknown'} attached` : 'unknown';
   $('autoupdate').textContent = st?.autoUpdate ?? 'unknown';
   const next = st?.nextStep && st.extensionConnected !== true && s.connected ? st.nextStep : '';
   $('nextStep').hidden = !next;
   $('nextStepText').textContent = next;
-  $('sbChecked').textContent = s.statusAt ? `Checked ${fmtTime(s.statusAt)}` : 'Not checked yet';
+  $('sbChecked').textContent = s.statusAt ? `${hostTitle(s)} checked ${fmtTime(s.statusAt)}` : 'Not checked yet';
 
   renderTraffic(s);
-  renderPairing(s);
+  renderPairing();
   renderMessages();
 }
 
@@ -129,9 +187,10 @@ function renderTraffic(s) {
   $('up').textContent = t ? fmtBytes(t.bytesUp) : '—';
   $('down').textContent = t ? fmtBytes(t.bytesDown) : '—';
   $('conns').textContent = t ? `${t.connectionsActive} open · ${t.connectionsTotal} total · ${t.connectionsFailed} failed` : '—';
-  $('sbTraffic').textContent = t ? `↑ ${fmtBytes(t.bytesUp)}   ↓ ${fmtBytes(t.bytesDown)}   ${t.connectionsActive} open` : '';
-  const last = samples.at(-1);
-  const prev = samples.at(-2);
+  $('sbTraffic').textContent = t ? `${hostTitle(s)}  ↑ ${fmtBytes(t.bytesUp)}   ↓ ${fmtBytes(t.bytesDown)}   ${t.connectionsActive} open` : '';
+  const own = samples.get(s.id) ?? [];
+  const last = own.at(-1);
+  const prev = own.at(-2);
   if (t && last && prev && last.at > prev.at) {
     const secs = (last.at - prev.at) / 1000;
     $('rate').textContent = `↑ ${fmtRate((last.up - prev.up) / secs)}   ↓ ${fmtRate((last.down - prev.down) / secs)}`;
@@ -151,20 +210,22 @@ function renderTraffic(s) {
   });
   if (!rows.length) {
     const tr = document.createElement('tr');
-    tr.append(Object.assign(document.createElement('td'), { colSpan: 6, textContent: 'No browser connections yet.', className: 'muted' }));
+    tr.append(Object.assign(document.createElement('td'), { colSpan: 6, textContent: `No browser connections to ${hostTitle(s)} yet.`, className: 'muted' }));
     rows.push(tr);
   }
   $('connRows').replaceChildren(...rows);
 }
 
-function renderPairing(s) {
+function renderPairing() {
   const d = $('pairDialog');
-  const p = s.pairing;
-  const live = p && new Date(p.expiresAt) > new Date() && s.status?.extensionConnected !== true && dismissedPair !== p.code;
-  if (live) {
-    $('pairCode').textContent = p.code;
-    $('pairAddr').textContent = p.address;
-    $('pairExpiry').textContent = fmtTime(p.expiresAt);
+  const v = pairingView(state, selectedId, { dismissed: dismissedPairs });
+  if (v) {
+    $('pairTitle').textContent = v.title;
+    $('pairCode').textContent = v.code;
+    $('pairAddr').textContent = v.address;
+    $('pairExpiry').textContent = fmtTime(v.expiresAt);
+    $('pairNote').textContent = v.note;
+    d.dataset.code = v.code;
     if (!d.open) d.showModal();
   } else if (d.open) {
     d.close();
@@ -174,15 +235,21 @@ function renderPairing(s) {
 // ---------- rate chart ----------
 
 function sample() {
-  const t = snap?.traffic;
-  if (!t) return;
-  samples.push({ at: Date.now(), up: t.bytesUp, down: t.bytesDown });
-  while (samples.length > 121) samples.shift();
+  const now = Date.now();
+  for (const h of state?.hosts ?? []) {
+    if (!h.traffic) { samples.delete(h.id); continue; }
+    const own = samples.get(h.id) ?? [];
+    own.push({ at: now, up: h.traffic.bytesUp, down: h.traffic.bytesDown });
+    while (own.length > 121) own.shift();
+    samples.set(h.id, own);
+  }
+  for (const id of samples.keys()) if (!hostById(state, id)) samples.delete(id);
 }
 
 function drawChart() {
   const c = $('chart');
   if (c.offsetParent === null) return; // tab hidden
+  const own = samples.get(selectedId) ?? [];
   const dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth;
   const h = c.clientHeight;
@@ -193,9 +260,9 @@ function drawChart() {
   ctx.clearRect(0, 0, w, h);
   const css = getComputedStyle(document.documentElement);
   const rates = [];
-  for (let i = 1; i < samples.length; i++) {
-    const secs = (samples[i].at - samples[i - 1].at) / 1000 || 1;
-    rates.push({ up: (samples[i].up - samples[i - 1].up) / secs, down: (samples[i].down - samples[i - 1].down) / secs });
+  for (let i = 1; i < own.length; i++) {
+    const secs = (own[i].at - own[i - 1].at) / 1000 || 1;
+    rates.push({ up: (own[i].up - own[i - 1].up) / secs, down: (own[i].down - own[i - 1].down) / secs });
   }
   const max = Math.max(1024, ...rates.map((r) => Math.max(r.up, r.down)));
   $('chartMax').textContent = `scale ${fmtRate(max)}`;
@@ -230,15 +297,19 @@ function drawChart() {
 function logLine(e) {
   const div = document.createElement('div');
   div.className = `lvl-${e.level}`;
-  div.textContent = `${e.ts.slice(11, 19)}  ${e.level.padEnd(5)}  ${(e.host ? `${e.host}/${e.source}` : e.source).padEnd(7)}  ${e.message}`;
+  div.textContent = logText(e);
   return div;
 }
 
 function appendLog(e) {
   appLog.push(e);
   if (appLog.length > 500) appLog.shift();
-  if (logView !== 'app') return;
+  if (logView === 'relay' || logForHost([e], logView === 'all' ? 'all' : selectedId).length === 0) return;
   const el = $('log');
+  if (logPlaceholder) {
+    el.replaceChildren();
+    logPlaceholder = false;
+  }
   const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
   el.append(logLine(e));
   while (el.childElementCount > 500) el.firstChild.remove();
@@ -247,111 +318,238 @@ function appendLog(e) {
 
 async function showLog(view) {
   logView = view;
-  $('segApp').setAttribute('aria-pressed', String(view === 'app'));
+  $('segHost').setAttribute('aria-pressed', String(view === 'host'));
+  $('segAll').setAttribute('aria-pressed', String(view === 'all'));
   $('segRelay').setAttribute('aria-pressed', String(view === 'relay'));
   $('btnRefreshRelay').hidden = view !== 'relay';
   const el = $('log');
-  if (view === 'app') {
-    el.replaceChildren(...appLog.map(logLine));
-  } else {
+  if (view === 'relay') {
+    // The answer is for the host selected now; it is dropped if the selection moved meanwhile.
+    const id = selectedId;
+    logPlaceholder = false;
     el.textContent = 'Loading…';
-    el.textContent = await bridge.relayLog();
+    let text;
+    try {
+      text = await bridge.relayLog(id);
+    } catch (err) {
+      text = cleanError(err.message);
+    }
+    if (logView !== 'relay' || selectedId !== id) return;
+    el.textContent = text;
+  } else {
+    const lines = logForHost(appLog, view === 'all' ? 'all' : selectedId);
+    logPlaceholder = !lines.length;
+    if (lines.length) el.replaceChildren(...lines.map(logLine));
+    else el.textContent = view === 'all' ? '' : `No lines about ${hostTitle(selected() ?? { id: selectedId })} yet.`;
   }
   el.scrollTop = el.scrollHeight;
 }
-$('segApp').onclick = () => showLog('app');
+$('segHost').onclick = () => showLog('host');
+$('segAll').onclick = () => showLog('all');
 $('segRelay').onclick = () => showLog('relay');
 $('btnRefreshRelay').onclick = () => showLog('relay');
 $('btnOpenLog').onclick = () => bridge.openLogFile();
 
 // ---------- actions ----------
 
+/** Run an action for the host selected at the click; its result names that host even if the selection moves. */
 async function act(fn, describe) {
+  const id = selectedId;
+  const title = hostTitle(selected() ?? { id });
   try {
-    const r = await fn();
+    const r = await fn(id);
     const out = describe?.(r);
-    if (out) addFlash(out[0], out[1]);
+    if (out) addFlash(out[0], `${title}: ${out[1]}`);
   } catch (err) {
-    addFlash('bad', err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+    addFlash('bad', `${title}: ${cleanError(err.message)}`);
   }
+  await refresh();
 }
 
-$('btnConnect').onclick = () => act(() => (snap?.connected ? bridge.disconnect() : bridge.connect()));
+$('btnConnect').onclick = () => act((id) => (selected()?.connected ? bridge.disconnect(id) : bridge.connect(id)));
 $('btnPair').onclick = () => {
-  dismissedPair = null;
-  act(() => bridge.pair(), (p) => (p ? null : ['bad', 'No pairing code came back. Is the relay running? Try Restart Relay, then see the Log tab.']));
+  act((id) => bridge.pair(id), (p) => (p ? null : ['bad', 'No pairing code came back. Is the relay running? Try Restart Relay, then see the Log tab.']));
 };
-$('btnRelay').onclick = () => act(() => bridge.startRelay(), (ok) => (ok ? ['ok', 'Relay restarted.'] : ['bad', 'The relay did not start — see the Log tab.']));
-$('btnSetup').onclick = () => act(() => bridge.setup(), (r) => (r.ok
+$('btnRelay').onclick = () => act((id) => bridge.startRelay(id), (ok) => (ok ? ['ok', 'Relay restarted.'] : ['bad', 'The relay did not start — see the Log tab.']));
+$('btnSetup').onclick = () => act((id) => bridge.setup(id), (r) => (r.ok
   ? ['ok', 'Host verified: pinned browse version, auto-update off, relay listening on loopback only.']
   : ['bad', `Setup found problems: ${r.problems.join('; ')}`]));
 $('btnCopyCode').onclick = () => bridge.copy($('pairCode').textContent);
 $('btnCopyAddr').onclick = () => bridge.copy($('pairAddr').textContent);
-$('btnPairClose').onclick = () => { dismissedPair = snap?.pairing?.code ?? null; $('pairDialog').close(); };
-$('pairDialog').addEventListener('cancel', () => { dismissedPair = snap?.pairing?.code ?? null; });
+const dismissPair = () => { if ($('pairDialog').dataset.code) dismissedPairs.add($('pairDialog').dataset.code); };
+$('btnPairClose').onclick = () => { dismissPair(); $('pairDialog').close(); renderPairing(); };
+$('pairDialog').addEventListener('cancel', dismissPair);
 
-// ---------- settings ----------
+// ---------- settings: edit, add, remove ----------
+
+function clearErrors() {
+  $('formError').hidden = true;
+  for (const [field, id] of Object.entries(FIELD_ERRORS)) {
+    $(id).hidden = true;
+    $(FIELD_INPUTS[field]).classList.remove('invalid');
+  }
+}
+
+/** Show a config error next to the field it is about, or above the form when it is about none. */
+function showError(text, field = errorField(text)) {
+  clearErrors();
+  if (field && FIELD_ERRORS[field] && (field !== 'id' || form.adding)) {
+    $(FIELD_ERRORS[field]).textContent = text;
+    $(FIELD_ERRORS[field]).hidden = false;
+    $(FIELD_INPUTS[field]).classList.add('invalid');
+    $(FIELD_INPUTS[field]).focus();
+  } else {
+    $('formError').textContent = text;
+    $('formError').hidden = false;
+  }
+}
+
+function setDirty(dirty) {
+  settingsDirty = dirty;
+  $('btnApply').disabled = !dirty && !form.adding;
+  $('btnReset').disabled = !dirty && !form.adding;
+}
 
 function fillSettings(cfg) {
   const f = $('settings');
-  f.host.value = cfg.host;
-  f.localPort.value = cfg.localPort;
-  f.sshOptions.value = cfg.sshOptions.join(', ');
-  f.autoConnect.checked = cfg.autoConnect;
-  settingsDirty = false;
-  $('btnApply').disabled = true;
-  $('btnReset').disabled = true;
+  for (const el of document.querySelectorAll('[data-adding]')) el.hidden = !form.adding;
+  clearErrors();
+  if (form.adding) {
+    f.hostId.value = '';
+    f.hostName.value = '';
+    f.host.value = '';
+    f.localPort.value = '';
+    f.localPort.placeholder = 'next free';
+    f.sshOptions.value = '';
+    f.autoConnect.checked = true;
+    $('formTitle').textContent = 'New host';
+    $('portHint').textContent = 'Leave empty for the next free port; the extension pairs with localhost:<port>';
+    $('btnApply').textContent = 'Add Host';
+    $('btnReset').textContent = 'Cancel';
+    $('btnRemoveHost').hidden = true;
+  } else if (cfg) {
+    f.hostName.value = cfg.name ?? '';
+    f.host.value = cfg.host;
+    f.localPort.value = cfg.localPort;
+    f.localPort.placeholder = '';
+    f.sshOptions.value = cfg.sshOptions.join(', ');
+    f.autoConnect.checked = cfg.autoConnect;
+    $('formTitle').textContent = `Host ${cfg.id}${cfg.name && cfg.name !== cfg.id ? ` — ${cfg.name}` : ''}`;
+    $('portHint').textContent = `The extension pairs with localhost:${cfg.localPort}`;
+    $('btnApply').textContent = 'Apply';
+    $('btnReset').textContent = 'Reset';
+    $('btnRemoveHost').hidden = false;
+    $('btnRemoveHost').disabled = (state?.hosts.length ?? 0) < 2;
+    $('btnRemoveHost').title = $('btnRemoveHost').disabled ? 'The last host cannot be removed; edit it instead' : 'Disconnect this host and remove it from the list';
+  }
+  setDirty(false);
 }
 
 $('settings').addEventListener('input', (ev) => {
   if (ev.target.id === 'autostart') return;
-  settingsDirty = true;
-  $('btnApply').disabled = false;
-  $('btnReset').disabled = false;
+  setDirty(true);
 });
-$('btnReset').onclick = () => snap && fillSettings(snap.config);
+$('btnReset').onclick = () => {
+  if (form.adding) {
+    form = { adding: false, id: selectedId };
+    render();
+  }
+  fillSettings(selected()?.config);
+};
+$('btnAddHost').onclick = () => {
+  form = { adding: true, id: null };
+  flash.splice(0, flash.length);
+  fillSettings(null);
+  render();
+  showTab('settings');
+  $('fHost').focus();
+};
 $('settings').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target;
+  // The host the form was filled from, not whichever is selected when the answer comes back.
+  const target = { ...form };
+  const parsed = parseHostForm({
+    id: f.hostId.value, name: f.hostName.value, host: f.host.value,
+    localPort: f.localPort.value, sshOptions: f.sshOptions.value, autoConnect: f.autoConnect.checked,
+  }, { adding: target.adding });
+  if (parsed.error) return showError(parsed.error, parsed.field);
   try {
-    const cfg = await bridge.saveConfig({
-      host: f.host.value,
-      localPort: Number(f.localPort.value),
-      sshOptions: f.sshOptions.value.split(',').map((x) => x.trim()).filter(Boolean),
-      autoConnect: f.autoConnect.checked,
-    });
-    fillSettings(cfg);
-    addFlash('ok', 'Settings applied.');
+    if (target.adding) {
+      const cfg = await bridge.addHost(parsed.fields);
+      await refresh();
+      select(cfg.id);
+      addFlash('ok', `${hostTitle(cfg)}: added; the extension pairs with localhost:${cfg.localPort}.`);
+    } else {
+      const cfg = await bridge.saveConfig(target.id, parsed.fields);
+      await refresh();
+      if (form.id === target.id && !form.adding) fillSettings(cfg);
+      addFlash('ok', `${hostTitle(cfg)}: settings applied.`);
+    }
   } catch (err) {
-    addFlash('bad', err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+    if (form.adding === target.adding && form.id === target.id) showError(cleanError(err.message));
+    else addFlash('bad', cleanError(err.message));
   }
 });
 $('settings').addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) {
     ev.preventDefault();
-    if (settingsDirty) $('settings').requestSubmit();
+    if (settingsDirty || form.adding) $('settings').requestSubmit();
   }
 });
 $('autostart').addEventListener('change', (ev) => bridge.setAutostart(ev.target.checked));
 
+$('btnRemoveHost').onclick = () => {
+  const s = selected();
+  if (!s) return;
+  $('removeText').textContent = `Disconnect ${hostTitle(s)} (${s.host || 'no ssh host'}, localhost:${s.localPort}) and remove it from the list? A browser profile paired with it stops reaching agents there.`;
+  $('removeDialog').dataset.host = s.id;
+  $('removeDialog').showModal();
+};
+$('btnRemoveCancel').onclick = () => $('removeDialog').close();
+$('btnRemoveConfirm').onclick = async () => {
+  const id = $('removeDialog').dataset.host;
+  const title = hostTitle(hostById(state, id) ?? { id });
+  $('removeDialog').close();
+  try {
+    await bridge.removeHost(id);
+    await refresh();
+    selectedId = null; // render() already moved off the removed host; force the form to refill for the new one
+    select(pickSelected(state.hosts, null));
+    addFlash('ok', `${title}: removed.`);
+  } catch (err) {
+    addFlash('bad', `${title}: ${cleanError(err.message)}`);
+  }
+};
+
 // ---------- start ----------
 
+async function refresh() {
+  state = await bridge.state();
+  render();
+}
+
 (async () => {
-  const s = await bridge.state();
-  render(s);
-  fillSettings(s.config);
-  if (s.overall === 'unconfigured') showTab('settings');
+  state = await bridge.state();
+  selectedId = pickSelected(state.hosts, null);
+  form = { adding: false, id: selectedId };
+  render();
+  fillSettings(selected()?.config);
+  if (selected()?.overall === 'unconfigured') showTab('settings');
   $('autostart').checked = await bridge.autostart();
-  for (const e of await bridge.log()) appendLog(e);
-  bridge.onState((next) => {
-    render(next);
-    if (!settingsDirty) fillSettings(next.config);
+  for (const e of await bridge.log()) appLog.push(e);
+  showLog('host');
+  bridge.onState((snap) => {
+    const known = hostById(state, snap.id);
+    state = withHostSnapshot(state, snap);
+    render();
+    if (known && snap.id === selectedId && !settingsDirty && !form.adding) fillSettings(snap.config);
   });
   bridge.onLog(appendLog);
-  bridge.onShowTab?.(showTab);
   // Byte counters change without events; sample once a second for rates and the chart.
   setInterval(async () => {
-    render(await bridge.state());
+    await refresh();
+    if (!settingsDirty && !form.adding && form.id === selectedId) fillSettings(selected()?.config);
     sample();
     drawChart();
   }, 1000);

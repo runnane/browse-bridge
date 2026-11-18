@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { hostConfig, normalizeAppConfig, withHostEdits } from './config.js';
+import { hostConfig, normalizeAppConfig, withHostAdded, withHostEdits, withHostRemoved } from './config.js';
 import { Controller } from './controller.js';
 
 /**
@@ -27,6 +27,27 @@ export function aggregateState(snaps) {
   const up = configured.filter(hostIsUp).length;
   if (up === configured.length) return 'allUp';
   return up === 0 ? 'allDown' : 'someDown';
+}
+
+/**
+ * The window's per-host actions, by ipc channel. Each takes the host id the
+ * window had selected when the button was pressed; the shell dispatches with
+ * `runHostAction`, which never falls back to another host.
+ */
+export const HOST_ACTIONS = Object.freeze({
+  connect: (ctl) => ctl.connect(),
+  disconnect: (ctl) => ctl.disconnect(),
+  setup: (ctl) => ctl.setupRemote(),
+  pair: (ctl) => ctl.pair(),
+  startRelay: (ctl) => ctl.startRelay(),
+  relayLog: (ctl) => ctl.relayLog(200),
+});
+
+/** Run one HOST_ACTIONS entry against host `id`. An unknown action or host throws. */
+export function runHostAction(manager, action, id) {
+  const fn = Object.hasOwn(HOST_ACTIONS, action) ? HOST_ACTIONS[action] : null;
+  if (!fn) throw new Error(`no host action "${action}"`);
+  return fn(manager.controller(id));
 }
 
 /**
@@ -124,6 +145,37 @@ export class HostManager extends EventEmitter {
     const clean = save(withHostEdits(this.config, id, fields));
     await this.apply(clean);
     return hostConfig(clean, id);
+  }
+
+  /**
+   * Append a host (from the window's Add Host form), persist with `save` and
+   * apply. Blank ports get the config allocator's next free pair. Returns the
+   * new host's effective config; an invalid host throws before anything is
+   * written or started.
+   */
+  async addHost(fields, save = normalizeAppConfig) {
+    await this.queue;
+    const clean = save(withHostAdded(this.config, fields));
+    await this.apply(clean);
+    return hostConfig(clean, clean.hosts.at(-1).id);
+  }
+
+  /** Remove one host: its controller is disconnected and dropped. The last host is refused. */
+  async removeHost(id, save = normalizeAppConfig) {
+    await this.queue;
+    const clean = save(withHostRemoved(this.config, id));
+    await this.apply(clean);
+    return clean;
+  }
+
+  /**
+   * The controller an action for host `id` goes to. An unknown id throws: an
+   * action never falls back to another host.
+   */
+  controller(id) {
+    const ctl = this.get(id);
+    if (!ctl) throw new Error(`no host with id "${id}"`);
+    return ctl;
   }
 
   snapshot() {

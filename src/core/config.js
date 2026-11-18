@@ -192,6 +192,42 @@ export function withHostEdits(app, id, fields) {
   return { ...app, hosts: app.hosts.map((h) => (h.id === id ? { ...h, ...edits } : h)) };
 }
 
+/**
+ * A host id from a name or an ssh destination ("jon@dev005:22" → "dev005"),
+ * made unique against `taken` with a "-2", "-3", … suffix. Empty when nothing
+ * usable is left, so the config's own "host-N" applies.
+ */
+export function suggestHostId(fields, taken = []) {
+  const source = isSet(fields.name) ? String(fields.name) : String(fields.host ?? '').replace(/^.*@/, '').replace(/:.*$/, '').split('.')[0];
+  const base = source.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|-+$/g, '').slice(0, 28);
+  if (!base) return '';
+  const used = new Set(taken);
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+/**
+ * The app config with one host appended. Ports left blank are not filled
+ * here: normalizeAppConfig's allocator gives the next free pair, so the window
+ * never guesses a port. A blank id becomes suggestHostId's. Not validated
+ * here: saveConfig / normalizeAppConfig do that (duplicate id, port clash, …).
+ */
+export function withHostAdded(app, fields) {
+  const entry = Object.fromEntries(Object.entries(pick(fields, HOST_KEYS)).filter(([, v]) => isSet(v)));
+  if (!isSet(entry.id)) {
+    const id = suggestHostId(entry, app.hosts.map((h) => h.id));
+    if (id) entry.id = id;
+  }
+  return { ...app, hosts: [...app.hosts, entry] };
+}
+
+/** The app config without one host. The last host cannot be removed: the window and tray always drive one. */
+export function withHostRemoved(app, id) {
+  if (!app.hosts.some((h) => h.id === id)) throw new Error(`no host with id "${id}"`);
+  if (app.hosts.length === 1) throw new Error('the last host cannot be removed; edit it instead');
+  return { ...app, hosts: app.hosts.filter((h) => h.id !== id) };
+}
+
 export function loadConfig(path) {
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8'));

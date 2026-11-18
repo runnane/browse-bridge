@@ -32,15 +32,25 @@ the link (which browse itself does not encrypt) rides inside SSH.
   binds the relay to `127.0.0.1`, restarts it — then **verifies at the remote**
   (version, `autoUpdate.effective`, and that the relay port listens on loopback
   only). Any mismatch shows as a problem, never as success.
-- **Pair browser:** asks the relay for a one-time code and shows it with the
-  address to enter (`localhost:19988`). Codes never reach the log.
+- **Several hosts at once:** the window's **host list** (left) shows every
+  configured host with its state, ssh destination and pairing address. Select
+  one and the toolbar, Status, Traffic, Log and Settings act on that host only.
+  **Add Host…** gives a new host the next free port pair (or the port you type),
+  **Remove Host…** (in Settings) disconnects and drops one, and a refused
+  setting (a port another host uses, a duplicate id, a bad ssh destination) is
+  shown next to the field it is about.
+- **Pair browser:** asks the selected host's relay for a one-time code and
+  shows it with **that host's** address to enter (`localhost:19988` for the
+  first host, `localhost:19990` for the second, …). Codes never reach the log.
 - **Status:** polls `browse status --json` over ssh (multiplexed): relay,
   extension, paired browsers, agent tabs, auto-update. Anything unmeasured
   shows as *unknown*, not healthy.
 - **Traffic:** bytes up/down, live rate, connections open/total/failed, and a
   per-connection log line. Counts bytes only; never decodes the stream.
 - **Logs:** live in the window, in `~/.config/browse-bridge/logs/app.log`
-  (rotated at 1 MB), plus the remote relay log on demand.
+  (rotated at 1 MB), plus the remote relay log on demand. Each line is tagged
+  with its host; the Log tab shows the selected host's lines (or **All hosts**)
+  and the selected host's relay log.
 - **Tray:** icon differs by **shape** as well as colour; tooltip says the state
   in words. Every control is in the tray menu (Linux tray clicks are
   unreliable). Desktop notification on connect/disconnect. Optional start at
@@ -73,7 +83,8 @@ Use the **plain** host (e.g. `jon@dev004`), not an alias that carries a
 `localhost:19988` and reports "local port in use" otherwise.
 
 1. In the window, set **SSH host** (`jon@dev004` or an `~/.ssh/config` alias)
-   and **Save**.
+   on the Settings tab and **Apply**. For another host, use **Add Host…**
+   under the host list.
 2. **Set up remote host** → expect "Remote verified".
 3. Install the browse extension in Edge/Chrome (Chrome Web Store; in Edge
    allow extensions from other stores).
@@ -130,9 +141,20 @@ pairing addresses alone. Two hosts that would bind the same local port
 (`localPort` or `innerPort`), or that share an `id`, are refused when the
 config is loaded or saved.
 
-A browser profile pairs with **one** host at a time (the browse extension
-keeps one relay address); use a second profile or browser for a second host.
-For now the window and tray show and edit the **first** host only.
+### One browser profile, one host at a time
+
+Every host stays bridged at once, each on its own `localhost:<localPort>`. A
+browser **profile**, though, follows **one** host at a time: the browse
+extension keeps one relay address and one connection. So:
+
+- To use a second host from the same profile, enter that host's address in
+  the extension's options. Pairing is remembered per address, so switching a
+  profile back to a host it already paired with needs no new code.
+- To use two hosts at the same moment, pair a second profile (or a second
+  browser) with the other host's address.
+
+The window shows and edits every host. The tray still follows the **first**
+host in the list (BBR-14 makes it per host).
 
 **Migration:** a config from an earlier release (top-level `host`,
 `localPort`, … and no `hosts`) loads as a one-host list (`id` `host-1`) with

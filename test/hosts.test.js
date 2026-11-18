@@ -5,10 +5,10 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostConfig, loadConfig, normalizeAppConfig, saveConfig } from '../src/core/config.js';
+import { hostConfig, loadConfig, normalizeAppConfig, saveConfig, suggestHostId } from '../src/core/config.js';
 import { Logger } from '../src/core/log.js';
 import { probePort } from '../src/core/proxy.js';
-import { HostManager, aggregateState } from '../src/core/hosts.js';
+import { HOST_ACTIONS, HostManager, aggregateState, runHostAction } from '../src/core/hosts.js';
 
 // ---------- config: migration ----------
 
@@ -317,4 +317,102 @@ test('hosts: editing the first host saves and applies it; an invalid edit change
   await assert.rejects(mgr.editHost('a', { localPort: p[3] }, save), new RegExp(`port ${p[3]} is used twice`));
   assert.equal(readFileSync(path, 'utf8'), before, 'nothing written');
   assert.equal(mgr.get('a'), a, 'nothing restarted');
+});
+
+// ---------- the window's host list: add, remove, per-host actions (BBR-13) ----------
+
+/** A HostManager whose controllers are stubs that record each call: no ports, no ssh. */
+function stubManager() {
+  const calls = [];
+  const createController = ({ config }) => {
+    const c = new EventEmitter();
+    const call = (name, ret) => async (...args) => { calls.push([config.id, name, ...args]); return ret; };
+    Object.assign(c, {
+      cfg: config,
+      wanted: false,
+      configured: Boolean(config.host),
+      connect: call('connect'),
+      disconnect: call('disconnect'),
+      setupRemote: call('setupRemote', { ok: true }),
+      pair: call('pair', { code: 'ABCD-EF12', address: `localhost:${config.localPort}` }),
+      startRelay: call('startRelay', true),
+      relayLog: call('relayLog', `relay log of ${config.id}`),
+      snapshot: () => ({ id: config.id, localPort: config.localPort, overall: 'stopped' }),
+      changed: () => {},
+    });
+    return c;
+  };
+  return { mgr: new HostManager({ logger: new Logger(), createController }), calls };
+}
+
+const sshHost = (id, localPort, innerPort) => ({ id, host: `jon@${id}.invalid`, localPort, innerPort, autoConnect: false });
+
+test('hosts: an added host gets the allocator\'s next free pair, skipping a gap\'s neighbours, and is saved', async () => {
+  const { mgr } = stubManager();
+  const path = join(mkdtempSync(join(tmpdir(), 'bb-add-')), 'config.json');
+  const save = (cfg) => saveConfig(path, cfg);
+  await mgr.apply({ hosts: [sshHost('dev004', 19988, 19989), sshHost('dev005', 19992, 19993)] });
+
+  const added = await mgr.addHost({ host: 'jon@dev006.example.com', autoConnect: false }, save);
+  assert.deepEqual([added.id, added.localPort, added.innerPort], ['dev006', 19990, 19991]);
+  assert.deepEqual(mgr.ids(), ['dev004', 'dev005', 'dev006']);
+  assert.ok(mgr.get('dev006'), 'a controller was created for it');
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).hosts[2], { id: 'dev006', host: 'jon@dev006.example.com', localPort: 19990, innerPort: 19991, autoConnect: false });
+
+  const next = await mgr.addHost({ host: 'jon@dev006.other' }, save);
+  assert.deepEqual([next.id, next.localPort, next.innerPort], ['dev006-2', 19994, 19995], 'a second dev006 gets a suffix and the next pair');
+});
+
+test('hosts: an added host that clashes is refused with the config\'s message; nothing is written or started', async () => {
+  const { mgr } = stubManager();
+  const path = join(mkdtempSync(join(tmpdir(), 'bb-add-bad-')), 'config.json');
+  const save = (cfg) => saveConfig(path, cfg);
+  await mgr.apply({ hosts: [sshHost('dev004', 19988, 19989)] });
+  await assert.rejects(mgr.addHost({ id: 'dev004', host: 'jon@x' }, save), /two hosts have the id "dev004"/);
+  await assert.rejects(mgr.addHost({ host: '-oProxyCommand=evil' }, save), /is not a valid ssh destination/);
+  await assert.rejects(mgr.addHost({ host: 'jon@y', localPort: 19989 }, save), /port 19989 is used twice/);
+  assert.equal(existsSync(path), false, 'nothing written');
+  assert.deepEqual(mgr.ids(), ['dev004']);
+});
+
+test('hosts: removing a host stops only that host; the last host cannot be removed', async () => {
+  const { mgr, calls } = stubManager();
+  const path = join(mkdtempSync(join(tmpdir(), 'bb-rm-')), 'config.json');
+  const save = (cfg) => saveConfig(path, cfg);
+  await mgr.apply({ hosts: [sshHost('dev004', 19988, 19989), sshHost('dev005', 19990, 19991)] });
+  const a = mgr.get('dev004');
+  await mgr.removeHost('dev005', save);
+  assert.deepEqual(mgr.ids(), ['dev004']);
+  assert.equal(mgr.get('dev005'), null);
+  assert.equal(mgr.get('dev004'), a, 'the other host is the same controller');
+  assert.deepEqual(calls, [['dev005', 'disconnect']]);
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).hosts.map((h) => h.id), ['dev004']);
+  await assert.rejects(mgr.removeHost('dev004', save), /the last host cannot be removed/);
+  await assert.rejects(mgr.removeHost('ghost', save), /no host with id "ghost"/);
+  assert.deepEqual(mgr.ids(), ['dev004']);
+});
+
+test('hosts: every window action goes to the host it names and to no other; an unknown host never falls back', async () => {
+  const { mgr, calls } = stubManager();
+  await mgr.apply({ hosts: [sshHost('dev004', 19988, 19989), sshHost('dev005', 19990, 19991)] });
+  const results = {};
+  for (const action of Object.keys(HOST_ACTIONS)) results[action] = await runHostAction(mgr, action, 'dev005');
+  assert.deepEqual(calls, [
+    ['dev005', 'connect'], ['dev005', 'disconnect'], ['dev005', 'setupRemote'], ['dev005', 'pair'], ['dev005', 'startRelay'], ['dev005', 'relayLog', 200],
+  ]);
+  assert.equal(results.pair.address, 'localhost:19990');
+  assert.equal(results.relayLog, 'relay log of dev005');
+  assert.throws(() => runHostAction(mgr, 'connect', 'ghost'), /no host with id "ghost"/);
+  assert.throws(() => runHostAction(mgr, 'connect', undefined), /no host with id "undefined"/);
+  assert.throws(() => runHostAction(mgr, 'constructor', 'dev004'), /no host action "constructor"/);
+  assert.equal(calls.length, 6, 'nothing else was called');
+});
+
+test('config: a suggested host id comes from the name or the ssh destination and never collides', () => {
+  assert.equal(suggestHostId({ host: 'jon@dev005.example.com' }), 'dev005');
+  assert.equal(suggestHostId({ host: 'dev004:2222' }), 'dev004');
+  assert.equal(suggestHostId({ name: 'Build Box!', host: 'jon@b' }), 'build-box');
+  assert.equal(suggestHostId({ host: 'jon@dev005' }, ['dev005', 'dev005-2']), 'dev005-3');
+  assert.equal(suggestHostId({ host: '' }), '');
+  assert.equal(suggestHostId({ name: '---' }), '');
 });

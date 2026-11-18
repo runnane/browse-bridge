@@ -122,6 +122,31 @@
   pre.log { margin: 0; padding: 6px 8px; font: 9pt/1.45 var(--mono); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 0; }
   .lvl-warn { color: var(--warn); } .lvl-error { color: var(--bad); }
 
+  /* Host list: a sidebar like System Settings' — view background, highlight-filled selection */
+  .main { flex: 1; display: flex; min-height: 0; }
+  .content { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .sidebar { width: 200px; flex: none; display: flex; flex-direction: column; background: var(--view); border-right: 1px solid var(--frame); }
+  .sidebar-title { padding: 8px 10px 4px; color: var(--muted); font-size: 9pt; }
+  .hostlist { flex: 1; overflow: auto; margin: 0; padding: 2px 4px; list-style: none; }
+  .hostrow { display: grid; grid-template-columns: 16px 1fr; gap: 1px 6px; align-items: baseline; padding: 5px 7px; border: 1px solid transparent; border-radius: 3px; }
+  .hostrow + .hostrow { margin-top: 1px; }
+  .hostrow:hover { background: var(--hl-soft); }
+  .hostrow:focus-visible { outline: none; border-color: var(--hl); }
+  .hostrow[aria-selected="true"] { background: var(--hl); color: var(--hl-text); }
+  .hostrow[aria-selected="true"] .glyph, .hostrow[aria-selected="true"] .hostsub { color: inherit; }
+  .hostname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hostsub { grid-column: 2; font-size: 9pt; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hostsub.mono { font-size: 8.5pt; }
+  .sidebar-buttons { display: flex; padding: 4px; border-top: 1px solid var(--frame); }
+  @media (max-width: 700px) { .sidebar { width: 150px; } }
+
+  /* Inline form errors (next to the field they are about) */
+  .hint { margin-top: -4px; }
+  .field-error { color: var(--bad); margin-top: 2px; }
+  input.invalid { border-color: var(--bad); }
+  .form-title { font-weight: 600; margin: 0 0 12px; }
+  .buttons .left { margin-right: auto; }
+
   /* Status bar */
   .statusbar { display: flex; align-items: center; gap: 14px; padding: 3px 10px; border-top: 1px solid var(--frame); font-size: 9pt; color: var(--muted); white-space: nowrap; overflow: hidden; }
   .statusbar .mono { font-size: 9pt; }
@@ -156,6 +181,17 @@
     <span class="pill" id="pill"><span class="glyph" id="pillGlyph">■</span><span id="pillLabel">…</span></span>
   </div>
 
+  <div class="main">
+  <nav class="sidebar" aria-label="Hosts">
+    <div class="sidebar-title">Hosts</div>
+    <ul class="hostlist" id="hostList" role="listbox" aria-label="Hosts"></ul>
+    <div class="sidebar-buttons">
+      <button class="tb" id="btnAddHost" title="Add another remote host; it gets the next free local port pair">
+        <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg><span>Add Host…</span>
+      </button>
+    </div>
+  </nav>
+  <div class="content">
   <div id="messages" aria-live="polite"></div>
 
   <div class="tabs" role="tablist">
@@ -201,8 +237,9 @@
     <section class="page" id="logPage" role="tabpanel" hidden>
       <div class="logbar">
         <div class="seg" role="group" aria-label="Which log">
-          <button id="segApp" aria-pressed="true">This app</button>
-          <button id="segRelay" aria-pressed="false">Remote relay</button>
+          <button id="segHost" aria-pressed="true" title="This app's lines about the selected host">This host</button>
+          <button id="segAll" aria-pressed="false" title="Every line this app wrote, all hosts and app-wide">All hosts</button>
+          <button id="segRelay" aria-pressed="false" title="The selected host's remote relay log">Remote relay</button>
         </div>
         <div class="spacer"></div>
         <button class="btn" id="btnRefreshRelay" hidden>Refresh</button>
@@ -212,28 +249,38 @@
     </section>
 
     <section class="page" id="settingsPage" role="tabpanel" hidden>
-      <form id="settings">
+      <form id="settings" novalidate>
+        <div class="form-title" id="formTitle">Host</div>
+        <div class="msg bad" id="formError" hidden style="margin-bottom:10px"></div>
         <div class="form" style="align-items:center">
+          <label class="label" for="fId" data-adding>Id:</label>
+          <input type="text" id="fId" name="hostId" placeholder="from the name or host" spellcheck="false" data-adding>
+          <span data-adding></span><div class="hint" data-adding><div class="muted">Tags this host's log lines: lower-case letters, digits, - and _</div><div class="field-error" id="errId" hidden></div></div>
+          <label class="label" for="fName">Name:</label>
+          <input type="text" id="fName" name="hostName" placeholder="optional, e.g. build box" spellcheck="false">
           <label class="label" for="fHost">SSH host:</label>
           <input type="text" id="fHost" name="host" placeholder="e.g. jon@dev004" spellcheck="false">
-          <span></span><span class="muted" style="margin-top:-4px">user@host, or an alias from ~/.ssh/config (without a LocalForward)</span>
+          <span></span><div class="hint"><div class="muted">user@host, or an alias from ~/.ssh/config (without a LocalForward)</div><div class="field-error" id="errHost" hidden></div></div>
           <label class="label" for="fPort">Local port:</label>
           <input type="number" id="fPort" name="localPort" min="1" max="65535" style="width:110px">
-          <span></span><span class="muted" style="margin-top:-4px">The extension pairs with localhost:&lt;port&gt;</span>
+          <span></span><div class="hint"><div class="muted" id="portHint">The extension pairs with localhost:&lt;port&gt;</div><div class="field-error" id="errLocalPort" hidden></div></div>
           <label class="label" for="fOpts">SSH options:</label>
           <input type="text" id="fOpts" name="sshOptions" spellcheck="false" placeholder="e.g. IdentityFile=~/.ssh/id_dev">
-          <span></span><span class="muted" style="margin-top:-4px">Extra -o options, comma separated</span>
+          <span></span><div class="hint"><div class="muted">Extra -o options, comma separated</div><div class="field-error" id="errSshOptions" hidden></div></div>
           <span class="label">Startup:</span>
-          <span><label class="check"><input type="checkbox" name="autoConnect">Connect when the app starts</label></span>
+          <span><label class="check"><input type="checkbox" name="autoConnect">Connect this host when the app starts</label></span>
           <span></span>
-          <span><label class="check"><input type="checkbox" id="autostart">Start at login</label></span>
+          <span><label class="check"><input type="checkbox" id="autostart">Start browse-bridge at login</label></span>
         </div>
         <div class="buttons">
+          <button type="button" class="btn left" id="btnRemoveHost" title="Disconnect this host and remove it from the list">Remove Host…</button>
           <button type="button" class="btn" id="btnReset">Reset</button>
           <button type="submit" class="btn default" id="btnApply" title="Ctrl+Enter">Apply</button>
         </div>
       </form>
     </section>
+  </div>
+  </div>
   </div>
 
   <div class="statusbar">
@@ -244,7 +291,7 @@
   </div>
 
   <dialog id="pairDialog">
-    <div class="dlg-title">Pair Browser</div>
+    <div class="dlg-title" id="pairTitle">Pair Browser</div>
     <div class="dlg-body">
       <div class="frame copyrow"><span class="code selectable" id="pairCode"></span><button class="btn" id="btnCopyCode">Copy</button></div>
       <div class="frame copyrow" style="margin-top:6px"><span class="mono selectable" id="pairAddr"></span><button class="btn" id="btnCopyAddr">Copy</button></div>
@@ -254,10 +301,17 @@
         <li>Enter the code and the relay address above, then click <b>Connect</b>.</li>
       </ol>
       <p class="muted" style="margin:10px 0 0">Works once, until <span id="pairExpiry"></span>. This window closes when the browser connects.</p>
+      <p class="msg info" style="margin:10px 0 0" id="pairNote"></p>
     </div>
     <div class="dlg-buttons"><button class="btn default" id="btnPairClose">Close</button></div>
   </dialog>
 
-  <script src="renderer.js"></script>
+  <dialog id="removeDialog">
+    <div class="dlg-title">Remove Host</div>
+    <div class="dlg-body"><p style="margin:0" id="removeText"></p></div>
+    <div class="dlg-buttons"><button class="btn" id="btnRemoveCancel">Cancel</button><button class="btn default" id="btnRemoveConfirm">Remove</button></div>
+  </dialog>
+
+  <script type="module" src="renderer.js"></script>
 </body>
 </html>

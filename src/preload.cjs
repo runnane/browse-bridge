@@ -4,19 +4,25 @@ const { contextBridge, ipcRenderer } = require('electron');
 const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('bridge', {
+  // { overall, label, hosts: [per-host snapshot, …] }
   state: invoke('state'),
   log: invoke('log'),
+  // Per-host actions: each takes the host id (HOST_ACTIONS in core/hosts.js).
   connect: invoke('connect'),
   disconnect: invoke('disconnect'),
   setup: invoke('setup'),
   pair: invoke('pair'),
   startRelay: invoke('startRelay'),
   relayLog: invoke('relayLog'),
+  // Host list: saveConfig(id, fields), addHost(fields), removeHost(id).
+  saveConfig: invoke('saveConfig'),
+  addHost: invoke('addHost'),
+  removeHost: invoke('removeHost'),
   copy: invoke('copy'),
   openLogFile: invoke('openLogFile'),
   autostart: invoke('autostart'),
   setAutostart: invoke('setAutostart'),
-  saveConfig: invoke('saveConfig'),
+  // A per-host snapshot whenever that host changes.
   onState: (fn) => ipcRenderer.on('state', (_e, s) => fn(s)),
   onLog: (fn) => ipcRenderer.on('log', (_e, entry) => fn(entry)),
 });
