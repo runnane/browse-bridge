@@ -54,7 +54,16 @@ signal that pid. Never kill by name. A leaked ssh ControlMaster shows up as
 - **The window's renderer is an ES module** (`<script type="module">`), so it
   shares `src/ui/viewmodel.js` with the tests. If the module fails to load,
   nothing renders and `errors` may still be empty. Check that `text` shows
-  host data, not just that `errors` is `[]`.
+  host data, not just that `errors` is `[]`. Measured 2026-11-18 (BBR-15): a
+  load-time error in `renderer.js` makes the smoke hook **hang**. It never
+  writes `<prefix>.json`. So run the render under `timeout 90`, and treat a
+  timeout (exit 124) or a missing JSON as red.
+- **Where the render can run.** In a worktree-isolated agent session, Claude
+  Code's isolation guard refuses the command because it "sets
+  XDG_CONFIG_HOME". Run it from a session that is not worktree-isolated, e.g.
+  the orchestrator against a `git worktree add --detach` of `origin/main` with
+  `node_modules` symlinked from the primary checkout. Never drop the
+  `XDG_CONFIG_HOME`/`HOME` override to get past the guard.
 - **The real dev004 tunnel and real Edge pairing.** Neither is reachable from
   the dev box. The owner verifies those.
 
