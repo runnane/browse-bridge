@@ -13,6 +13,7 @@ export const AGGREGATE = Object.freeze({
   allUp: 'All hosts bridged',
   someDown: 'Some hosts down',
   allDown: 'All hosts down',
+  stopped: 'All hosts stopped',
 });
 
 /** A host whose bridge is running: connection wanted, tunnel up, no fault. A stopped host counts as down. */
@@ -20,13 +21,18 @@ export function hostIsUp(snap) {
   return Boolean(snap.connected) && snap.tunnel?.state === 'up' && snap.overall !== 'error';
 }
 
-/** Unconfigured hosts are left out; with none configured the answer is "none". */
+/**
+ * Unconfigured hosts are left out; with none configured the answer is "none".
+ * Every configured host stopped on purpose is "stopped", not "allDown": nothing
+ * is wrong. One stopped host beside a failing one still counts as down.
+ */
 export function aggregateState(snaps) {
   const configured = snaps.filter((s) => s.overall !== 'unconfigured');
   if (!configured.length) return 'none';
   const up = configured.filter(hostIsUp).length;
   if (up === configured.length) return 'allUp';
-  return up === 0 ? 'allDown' : 'someDown';
+  if (up > 0) return 'someDown';
+  return configured.every((s) => s.overall === 'stopped') ? 'stopped' : 'allDown';
 }
 
 /**
@@ -178,8 +184,14 @@ export class HostManager extends EventEmitter {
     return ctl;
   }
 
+  /**
+   * Every host's snapshot plus the aggregate. While apply() is mid-way (a
+   * change event from a host just created, or a timer during a disconnect)
+   * the config can name a host that has no controller yet or any more; that
+   * host is left out rather than throwing.
+   */
   snapshot() {
-    const hosts = this.ids().map((id) => this.get(id).snapshot());
+    const hosts = this.ids().map((id) => this.get(id)).filter(Boolean).map((ctl) => ctl.snapshot());
     const overall = aggregateState(hosts);
     return { overall, label: AGGREGATE[overall], hosts };
   }

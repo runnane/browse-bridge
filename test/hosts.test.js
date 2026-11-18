@@ -131,6 +131,10 @@ test('aggregate: up means the bridge runs (a host waiting for a browser counts),
   assert.equal(aggregateState([up, ready, unconfigured]), 'allUp');
   assert.equal(aggregateState([up, stopped]), 'someDown');
   assert.equal(aggregateState([retrying, stopped]), 'allDown');
+  assert.equal(aggregateState([retrying, retrying]), 'allDown');
+  // Stopped on purpose is its own state; an unconfigured host beside it does not change that.
+  assert.equal(aggregateState([stopped, stopped, unconfigured]), 'stopped');
+  assert.equal(aggregateState([up, ready]), 'allUp');
 });
 
 // ---------- HostManager ----------
@@ -406,6 +410,26 @@ test('hosts: every window action goes to the host it names and to no other; an u
   assert.throws(() => runHostAction(mgr, 'connect', undefined), /no host with id "undefined"/);
   assert.throws(() => runHostAction(mgr, 'constructor', 'dev004'), /no host action "constructor"/);
   assert.equal(calls.length, 6, 'nothing else was called');
+});
+
+test('hosts: a snapshot taken from a change event while apply() is mid-way skips hosts not created yet (BBR-14)', async () => {
+  const seen = [];
+  const createController = ({ config }) => {
+    const c = new EventEmitter();
+    Object.assign(c, {
+      cfg: config, wanted: false, configured: true,
+      connect: async () => {}, disconnect: async () => {},
+      snapshot: () => ({ id: config.id, overall: 'stopped', connected: false, tunnel: { state: 'stopped' } }),
+      changed: () => c.emit('change', c.snapshot()),
+    });
+    return c;
+  };
+  const mgr = new HostManager({ logger: new Logger(), createController });
+  // The tray recomputes the aggregate from every change event.
+  mgr.on('change', () => seen.push(mgr.snapshot().hosts.map((h) => h.id)));
+  await mgr.apply({ hosts: [sshHost('dev004', 19988, 19989), sshHost('dev005', 19990, 19991)] });
+  assert.deepEqual(seen, [['dev004'], ['dev004', 'dev005']]);
+  assert.equal(mgr.snapshot().overall, 'stopped');
 });
 
 test('config: a suggested host id comes from the name or the ssh destination and never collides', () => {

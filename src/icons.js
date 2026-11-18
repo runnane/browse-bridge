@@ -11,6 +11,15 @@ import { deflateSync } from 'node:zlib';
  *   error        filled red disc with a white bar
  *   connecting / unknown       grey ring
  *   stopped / unconfigured     small grey square
+ *
+ * The tray shows the aggregate over every host (hosts.js AGGREGATE) with its
+ * own set, again one shape per state:
+ *
+ *   allUp      filled green disc
+ *   someDown   amber disc, left half filled, right half a ring
+ *   allDown    filled red disc with a white bar
+ *   stopped    small grey square
+ *   none       grey horizontal dash (no host configured)
  */
 const COLORS = {
   green: [46, 160, 67],
@@ -29,6 +38,15 @@ const SHAPES = {
   unknown: ['grey', 'ring'],
   stopped: ['grey', 'square'],
   unconfigured: ['grey', 'square'],
+};
+
+/** The tray's aggregate states (hosts.js AGGREGATE). */
+const TRAY_SHAPES = {
+  allUp: ['green', 'disc'],
+  someDown: ['amber', 'halfDisc'],
+  allDown: ['red', 'discBar'],
+  stopped: ['grey', 'square'],
+  none: ['grey', 'dash'],
 };
 
 function crc32(buf) {
@@ -88,6 +106,8 @@ function coverage(shape, size, x, y) {
         case 'ringDot': inside = (d <= R && d >= R * 0.7) || d <= R * 0.3; break;
         case 'discBar': inside = d <= R && !(Math.abs(py) <= R * 0.18 && Math.abs(px) <= R * 0.6); break;
         case 'square': inside = Math.abs(px) <= R * 0.6 && Math.abs(py) <= R * 0.6; break;
+        case 'halfDisc': inside = d <= R && (px <= 0 || d >= R * 0.7); break;
+        case 'dash': inside = Math.abs(px) <= R * 0.75 && Math.abs(py) <= R * 0.2; break;
         default: inside = false;
       }
       if (inside) hit++;
@@ -96,8 +116,17 @@ function coverage(shape, size, x, y) {
   return hit / 16;
 }
 
+/** A per-host state's icon (controller.js OVERALL); the window uses these. */
 export function iconPng(state, size = 32) {
-  const [color, shape] = SHAPES[state] ?? SHAPES.unknown;
+  return draw(SHAPES[state] ?? SHAPES.unknown, size);
+}
+
+/** The tray's icon for an aggregate state (hosts.js AGGREGATE). */
+export function trayIconPng(state, size = 32) {
+  return draw(TRAY_SHAPES[state] ?? TRAY_SHAPES.allDown, size);
+}
+
+function draw([color, shape], size) {
   const [r, g, b] = COLORS[color];
   const rgba = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {
@@ -113,3 +142,4 @@ export function iconPng(state, size = 32) {
 }
 
 export const ICON_STATES = Object.keys(SHAPES);
+export const TRAY_ICON_STATES = Object.keys(TRAY_SHAPES);

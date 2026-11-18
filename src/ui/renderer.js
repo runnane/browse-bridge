@@ -529,7 +529,16 @@ async function refresh() {
   render();
 }
 
-(async () => {
+// The tray's per-host items (Show logs, Pair browser…) bring the window up on that host.
+// Registered before the first await so a request sent right after load is not dropped.
+bridge.onSelect(async ({ id, tab } = {}) => {
+  await ready;
+  if (hostById(state, id)) select(id);
+  if (tab && TABS.includes(tab)) showTab(tab);
+  if (tab === 'log' && logView === 'all') showLog('host');
+});
+
+const ready = (async () => {
   state = await bridge.state();
   selectedId = pickSelected(state.hosts, null);
   form = { adding: false, id: selectedId };

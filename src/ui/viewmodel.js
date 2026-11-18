@@ -11,10 +11,10 @@ export const GLYPH = Object.freeze({
 });
 
 /** The window-wide glyph for HostManager's aggregate (hosts.js AGGREGATE). */
-export const AGGREGATE_GLYPH = Object.freeze({ none: '■', allUp: '●', someDown: '◉', allDown: '✕' });
+export const AGGREGATE_GLYPH = Object.freeze({ none: '■', allUp: '●', someDown: '◉', allDown: '✕', stopped: '■' });
 
 /** The aggregate's colour class: reuses the per-host state classes. */
-export const AGGREGATE_CLASS = Object.freeze({ none: 'unconfigured', allUp: 'ready', someDown: 'warning', allDown: 'error' });
+export const AGGREGATE_CLASS = Object.freeze({ none: 'unconfigured', allUp: 'ready', someDown: 'warning', allDown: 'error', stopped: 'stopped' });
 
 /** The one line the pairing dialog carries (BBR-11's finding: the extension keeps one relay address per profile). */
 export const PROFILE_NOTE =

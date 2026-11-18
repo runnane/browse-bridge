@@ -51,10 +51,16 @@ the link (which browse itself does not encrypt) rides inside SSH.
   (rotated at 1 MB), plus the remote relay log on demand. Each line is tagged
   with its host; the Log tab shows the selected host's lines (or **All hosts**)
   and the selected host's relay log.
-- **Tray:** icon differs by **shape** as well as colour; tooltip says the state
-  in words. Every control is in the tray menu (Linux tray clicks are
-  unreliable). Desktop notification on connect/disconnect. Optional start at
-  login (XDG autostart, which Plasma reads).
+- **Tray:** one icon for every host together — all up (green disc), some down
+  (amber half disc), all down (red disc with a bar), all stopped (grey square),
+  no host (grey dash): each differs by **shape** as well as colour. The tooltip
+  names each host and its state in words (`dev004: Connected · dev005: Tunnel
+  down`). Each host has a submenu with its own controls (Connect/Disconnect,
+  Pair browser…, Start relay, Set up remote host, Show logs); Show window, Open
+  log file, Start at login and Quit stay top level. Every control is in the
+  menu (Linux tray clicks are unreliable). Desktop notification, naming the
+  host, when a host connects or disconnects. Optional start at login (XDG
+  autostart, which Plasma reads).
 
 ## Install (on the machine with the browser)
 
@@ -90,7 +96,9 @@ Use the **plain** host (e.g. `jon@dev004`), not an alias that carries a
    allow extensions from other stores).
 4. **Pair browser** → in the extension: *Options → advanced / Pair with a
    code*, enter the code and the address `localhost:19988`, click Connect.
-5. The tray turns to a filled green disc ("Connected").
+5. The host's row in the window, and its line in the tray tooltip, say
+   "Connected". (The tray icon is a filled green disc once every host's
+   bridge is up, which does not wait for a browser.)
 
 Agents on the remote use it through the `browse` MCP server
 (`browse install -a claude` registers it; you did this once already).
@@ -153,8 +161,8 @@ extension keeps one relay address and one connection. So:
 - To use two hosts at the same moment, pair a second profile (or a second
   browser) with the other host's address.
 
-The window shows and edits every host. The tray still follows the **first**
-host in the list (BBR-14 makes it per host).
+The window shows and edits every host. The tray shows them all at once: its
+icon is the aggregate, and each host has its own submenu.
 
 **Migration:** a config from an earlier release (top-level `host`,
 `localPort`, … and no `hosts`) loads as a one-host list (`id` `host-1`) with

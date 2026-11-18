@@ -25,4 +25,6 @@ contextBridge.exposeInMainWorld('bridge', {
   // A per-host snapshot whenever that host changes.
   onState: (fn) => ipcRenderer.on('state', (_e, s) => fn(s)),
   onLog: (fn) => ipcRenderer.on('log', (_e, entry) => fn(entry)),
+  // The tray asks for a host (and optionally a tab) to be shown: { id, tab }.
+  onSelect: (fn) => ipcRenderer.on('select', (_e, req) => fn(req)),
 });
