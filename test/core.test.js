@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { normalizeConfig, saveConfig, loadConfig, DEFAULTS } from '../src/core/config.js';
 import { Logger, redact } from '../src/core/log.js';
 import { timed, createLagMonitor } from '../src/core/stall.js';
-import { shQuote, shQuotePath, createTransport, sshBrowseArgs, sshScriptArgs } from '../src/core/exec.js';
+import { shQuote, shQuotePath, controlPath, createTransport, sshBrowseArgs, sshScriptArgs } from '../src/core/exec.js';
 import { createCountingProxy, probePort, rewriteHostValue, rewriteRequestHead } from '../src/core/proxy.js';
 import { TunnelSupervisor, backoffMs, tunnelArgs } from '../src/core/tunnel.js';
 import { mergeBrowsers, parsePairList, parsePairOutput, parseSetupOutput, summarizeStatus, verifySetup, endpointPort } from '../src/core/browse.js';
@@ -79,7 +79,8 @@ test('exec: ssh transport passes BatchMode, "--" before the host, and one quoted
   const a = sshBrowseArgs(cfg, ['pair', "x'; touch /tmp/pwn"], '/run/bb');
   assert.deepEqual(a.slice(0, 2), ['-o', 'BatchMode=yes']);
   assert.ok(a.includes('IdentityFile=/k'));
-  assert.ok(a.includes('ControlPath=/run/bb/cm-%C'));
+  assert.ok(a.includes(`ControlPath=${controlPath(cfg, '/run/bb')}`));
+  assert.match(controlPath(cfg, '/run/bb'), /^\/run\/bb\/cm-[0-9a-f]{12}$/);
   assert.deepEqual(a.slice(-3), ['--', 'jon@dev004', `"$HOME"/.local/bin/browse pair 'x'\\''; touch /tmp/pwn'`]);
   const s = sshScriptArgs(cfg, ['$HOME/.local/bin/browse', '0.1.3']);
   assert.equal(s.at(-1), `sh -s -- '$HOME/.local/bin/browse' 0.1.3`, 'the path reaches the script literally; the script expands it');

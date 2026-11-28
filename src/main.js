@@ -6,6 +6,7 @@ import { ConfigStore, PINNED_BROWSE_VERSION, TESTED_BROWSE_VERSIONS, normalizeAp
 import { BROWSE_CHECK_INTERVAL_MS, browseUpstreamSummary, checkLatestBrowse, compareVersions, isStableVersion } from './core/browseversion.js';
 import { buildDiagnostics } from './core/diagnostics.js';
 import { Logger } from './core/log.js';
+import { chooseControlDir } from './core/controldir.js';
 import { timed, createLagMonitor } from './core/stall.js';
 import { HOST_ACTIONS, HostManager, runHostAction } from './core/hosts.js';
 import { autostartArgv, isAppMenuEnabled, isAutostartEnabled, launcherArgv, offersAppMenu, setAppMenu, setAutostart, startsHidden } from './core/autostart.js';
@@ -70,7 +71,7 @@ const paths = () => {
   return {
     config: join(dir, 'config.json'),
     log: join(dir, 'logs', 'app.log'),
-    control: join(dir, 'ssh'),
+    control: chooseControlDir({ configDir: dir }),
   };
 };
 
