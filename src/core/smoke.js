@@ -7,7 +7,9 @@
  * Electron-free so it runs under node --test; src/main.js only wires `steps`, `writeJson`, `quit`, `exit`.
  */
 
-const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); });
+// Neither timer is unref'd: each is a bound the run must be able to reach, so it has to keep the event
+// loop alive (an unref'd bound let node end the loop while a step was still pending). Both are cleared
+// as soon as the race they bound is settled, so neither keeps a finished run alive.
 
 /**
  * Run the smoke steps to an end.
@@ -26,7 +28,6 @@ export async function runSmoke({ steps, partial = () => ({}), writeJson, quit, e
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
-    timer.unref?.();
   });
   let json;
   let code = 0;
@@ -45,10 +46,12 @@ export async function runSmoke({ steps, partial = () => ({}), writeJson, quit, e
     json = { ...json, error: `could not write the smoke JSON: ${err?.message ?? err}` };
   }
   // quit() is the app's normal stop (hosts, then app.quit). It must not be able to hold the exit.
+  let quitTimer;
   const quitDone = await Promise.race([
     Promise.resolve().then(quit).then(() => true, () => false),
-    wait(quitTimeoutMs).then(() => false),
+    new Promise((resolve) => { quitTimer = setTimeout(() => resolve(false), quitTimeoutMs); }),
   ]);
+  clearTimeout(quitTimer);
   if (code !== 0 || !quitDone) exit(code);
   return { json, code };
 }
