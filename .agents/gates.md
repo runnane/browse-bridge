@@ -239,6 +239,59 @@ Record every pid you spawn and stop each one by pid.
   the layout before each click.
 - The hidden start needs a configured host. With no host configured the app
   shows its window even with `--hidden` (by design, `main.js`).
+- Start the session's scripts from a directory outside the worktree. Bus
+  activation starts `kdeconnectd`, which aborts in the virtual session and
+  drops `core.<pid>` files into the current directory.
+
+### Driving a packaged update in the virtual session (BBR-99)
+
+The BBR-99 run measured Update and Restart this way on 2026-11-28.
+
+**Builds and feed**
+- Build N with `pnpm run dist`.
+- Build N+1 without touching `package.json`:
+  `pnpm exec electron-builder --linux AppImage --publish never -c.extraMetadata.version=<N+1> -c.directories.output=dist/n1`.
+- Serve `dist/n1/` (the AppImage plus `latest-linux.yml`) with
+  `python3 -m http.server <port> --bind 127.0.0.1`. Point the app at it with
+  `BB_UPDATE_FEED_URL`, and leave out `BB_UPDATE_E2E_QUIT` so the click does the
+  quit.
+
+**Per-run environment.** Give each run its own `XDG_CONFIG_HOME` and
+`XDG_CACHE_HOME`. The single-instance lock lives in the config directory, and
+electron-updater's `pending/` download lives in the cache directory.
+
+**The click.** Launch the app with `--remote-debugging-port=<port>`. Then use
+the DevTools protocol (`/json/list`, then `Runtime.evaluate` over its
+WebSocket) to click the real DOM controls:
+- `#sbUpdate`, the status-bar notice, opens About.
+- Read `#btnUpdateNow`: it should be visible and enabled, and
+  `#aboutUpdateText` should say the update is downloaded.
+- Click `#btnUpdateNow`. That is the same handler and IPC (`updateNow`) as a
+  pointer click, but it is not a pointer click.
+- The click has landed when `app.log` gets
+  `installing browse-bridge <N+1>: every host stops…`.
+
+**Reading the processes**
+- With the static AppImage runtime, the pid you spawn **becomes the Electron
+  main process**, under `/tmp/.mount_*`. A forked child keeps the AppImage's
+  own path as `/proc/<pid>/exe` and serves the FUSE mount; it is reparented
+  to the user's systemd.
+- Chromium rewrites the argv and environ area. So
+  `/proc/<electron pid>/environ` is unreadable for `$APPIMAGE` or a tag
+  variable. Read the runtime process's environ instead, and find Electron
+  processes with `ps` by their `/tmp/.mount_*` path.
+- The relaunch shows up as `<mount>/browse-bridge --type=relauncher --no-sandbox --- <target>`.
+  Sample `ps` every 50 ms across the click to catch it.
+- The relaunched process's stderr does not reach the app log or the
+  launcher's stderr. To see what a relaunched AppImage prints, serve a wrapper
+  script as the N+1 "AppImage" that logs and then runs the real one, with its
+  sha512 in `latest-linux.yml`.
+
+**What it found.** The process that `app.relaunch` starts runs with
+`NoNewPrivs: 1`. The setuid `fusermount3` cannot mount the new AppImage, so
+Update and Restart installs the update but nothing comes back (BBR-105). With
+`APPIMAGE_EXTRACT_AND_RUN=1` in the app's environment, the app does come
+back; that run is the positive control.
 
 ## CI
 
