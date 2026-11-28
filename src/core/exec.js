@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 /** Quote one argument for a POSIX shell. */
 export function shQuote(arg) {
@@ -117,24 +118,35 @@ export function createTransport(cfg, { localEnv = process.env } = {}) {
     script: (body, args = [], { controlDir = null, ...opts } = {}) => run('ssh', sshScriptArgs(cfg, args, controlDir), { input: body, ...opts }),
     /** Ask the multiplexing master (if any) to exit, so nothing outlives a disconnect. */
     closeMaster: (controlDir) => (controlDir
-      // Same options as the calls that made it: %C hashes host, port and user, so a missing Port= misses the socket.
-      ? run('ssh', [...baseSshOptions(cfg), '-o', `ControlPath=${controlDir}/cm-%C`, '-O', 'exit', '--', cfg.host], { timeoutMs: 5000 })
+      // Same options and the same socket path as the calls that made it (controlPath hashes host and options).
+      ? run('ssh', [...baseSshOptions(cfg), '-o', `ControlPath=${controlPath(cfg, controlDir)}`, '-O', 'exit', '--', cfg.host], { timeoutMs: 5000 })
       : Promise.resolve(null)),
   };
 }
 
-function controlOpts(controlDir) {
+/**
+ * The multiplex socket for one host (BBR-103): `<controlDir>/cm-<12 hex>`. ssh's own `%C` is 40
+ * hex characters, and ssh appends 17 more while creating the socket, so a long config dir broke
+ * the 108-byte unix socket limit. The hash covers the host and every -o option (port, user, key),
+ * so two hosts never share a master. Master and `-O exit` both come through here.
+ */
+export function controlPath(cfg, controlDir) {
+  const key = JSON.stringify([cfg.host, ...cfg.sshOptions]);
+  return `${controlDir}/cm-${createHash('sha256').update(key).digest('hex').slice(0, 12)}`;
+}
+
+function controlOpts(cfg, controlDir) {
   // ClearAllForwardings: a LocalForward in the user's ~/.ssh/config for this host must not be
   // attempted by every status poll (it would also collide with the tunnel's own port).
   return [
     '-o', 'ClearAllForwardings=yes',
-    ...(controlDir ? ['-o', 'ControlMaster=auto', '-o', `ControlPath=${controlDir}/cm-%C`, '-o', 'ControlPersist=120'] : []),
+    ...(controlDir ? ['-o', 'ControlMaster=auto', '-o', `ControlPath=${controlPath(cfg, controlDir)}`, '-o', 'ControlPersist=120'] : []),
   ];
 }
 
 /** argv for `ssh <host> <command>`, where `command` is one remote shell string the caller has already quoted. */
 export function sshCommandArgs(cfg, command, controlDir = null) {
-  return [...baseSshOptions(cfg), ...controlOpts(controlDir), '--', cfg.host, command];
+  return [...baseSshOptions(cfg), ...controlOpts(cfg, controlDir), '--', cfg.host, command];
 }
 
 /** argv for `ssh <host> <browse> <args…>`: the remote command is one string, every part quoted. */

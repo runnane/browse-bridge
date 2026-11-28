@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { normalizeConfig } from '../src/core/config.js';
 import { Logger } from '../src/core/log.js';
 import { Controller } from '../src/core/controller.js';
+import { chooseControlDir } from '../src/core/controldir.js';
 import { pairWithCode } from './support/pair-client.js';
 import { startTestSshd } from './support/sshd-log.js';
 
@@ -61,7 +62,10 @@ test('ssh transport: setup, tunnel, status, pairing and traffic over real ssh', 
   // Our own foreground child (BBR-93): stopped by the pid we spawned, never by name.
   const sshd = await startTestSshd({ sshd: SSHD, config: join(dir, 'sshd_config'), log: join(dir, 'sshd.log'), pidFile: join(dir, 'sshd.pid') });
 
-  const controlDir = join(dir, 'cm');
+  // BBR-103: a 60-character config dir (XDG_CONFIG_HOME) must not stop status; the socket goes to the short fallback.
+  const longConfigDir = join(dir, 'c'.repeat(60));
+  const controlDir = chooseControlDir({ configDir: longConfigDir, env: {}, tmp: dir });
+  assert.notEqual(controlDir, join(longConfigDir, 'ssh'), 'the long config dir was not used');
   const cfg = normalizeConfig({
     host: '127.0.0.1', remotePort: RELAY_PORT, localAddress: '127.0.0.3', innerPort: 39981, pollSeconds: 3,
     sshOptions: [`Port=${SSH_PORT}`, `IdentityFile=${join(dir, 'clientkey')}`, 'IdentitiesOnly=yes', `UserKnownHostsFile=${join(dir, 'known_hosts')}`],
