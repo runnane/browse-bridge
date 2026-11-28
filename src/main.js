@@ -8,6 +8,7 @@ import { buildDiagnostics } from './core/diagnostics.js';
 import { Logger } from './core/log.js';
 import { chooseControlDir } from './core/controldir.js';
 import { timed, createLagMonitor } from './core/stall.js';
+import { runSmoke } from './core/smoke.js';
 import { HOST_ACTIONS, HostManager, runHostAction } from './core/hosts.js';
 import { autostartArgv, isAppMenuEnabled, isAutostartEnabled, launcherArgv, offersAppMenu, setAppMenu, setAutostart, startsHidden } from './core/autostart.js';
 import { HostNotifier, TrayRenderer, coalesce, trayView } from './core/tray.js';
@@ -399,16 +400,33 @@ async function probeWindow(outFile) {
  */
 async function smoke(outPrefix) {
   const { writeFileSync } = await import('node:fs');
+  const errors = [];
+  // BBR-108: always ends. A failed page script or a stage that never finishes writes <prefix>.json with `error`
+  // and exits non-zero (core/smoke.js decides); it no longer rejects unhandled and sits for ever.
+  await runSmoke({
+    steps: (progress) => smokeSteps(outPrefix, errors, progress),
+    partial: () => ({ errors }),
+    writeJson: (json) => writeFileSync(`${outPrefix}.json`, JSON.stringify(json, null, 2)),
+    quit,
+    exit: (code) => app.exit(code),
+  });
+}
+
+/** The smoke's renders; resolves with the JSON to write. `progress` names each stage for a failure. */
+async function smokeSteps(outPrefix, errors, progress) {
+  const { writeFileSync } = await import('node:fs');
+  progress('open the window');
   showWindow();
   if (process.env.BB_SMOKE_SIZE) win.setContentSize(...process.env.BB_SMOKE_SIZE.split('x').map(Number));
-  const errors = [];
   win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 3) errors.push(e.message); });
   await new Promise((r) => win.webContents.once('did-finish-load', r));
   if (process.env.BB_SMOKE_PAIR) {
+    progress('pair');
     await ctl().setupRemote();
     await ctl().pair();
   }
   await new Promise((r) => setTimeout(r, 2500));
+  progress('render the window (a renderer module that failed to load stops here)');
   const text = await win.webContents.executeJavaScript('document.body.innerText');
   writeFileSync(`${outPrefix}.png`, (await win.webContents.capturePage()).toPNG());
   const js = (code) => win.webContents.executeJavaScript(code);
@@ -467,8 +485,7 @@ async function smoke(outPrefix) {
     await shot(name, 600);
     dialogs[name] = await js(`(() => { const d = document.getElementById('${name}Dialog'); const t = d.open ? d.innerText : null; d.close(); return t; })()`);
   }
-  writeFileSync(`${outPrefix}.json`, JSON.stringify({ text, second, general, advanced, invalid, dialogs, errors, tray: Boolean(tray), snapshot: hosts.snapshot() }, null, 2));
-  await quit();
+  return { text, second, general, advanced, invalid, dialogs, errors, tray: Boolean(tray), snapshot: hosts.snapshot() };
 }
 
 function notify(title, body) {
