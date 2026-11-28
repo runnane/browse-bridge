@@ -12,7 +12,7 @@ import { HOST_ACTIONS, HostManager, runHostAction } from './core/hosts.js';
 import { autostartArgv, isAppMenuEnabled, isAutostartEnabled, launcherArgv, offersAppMenu, setAppMenu, setAutostart, startsHidden } from './core/autostart.js';
 import { HostNotifier, TrayRenderer, coalesce, trayView } from './core/tray.js';
 import { readVersion } from './core/version.js';
-import { aboutInfo, linkUrl } from './core/about.js';
+import { aboutInfo, isStoreUrl, linkUrl } from './core/about.js';
 import { readSshAliases } from './core/sshconfig.js';
 import { testConnection, expectedBrowseVersion } from './core/sshtest.js';
 import { UPDATE_CHECK_INTERVAL_MS, checkForUpdate, performUpdate, updateSummary } from './core/updater.js';
@@ -658,6 +658,11 @@ function registerIpc() {
   ipcMain.handle('openLink', (_e, key) => {
     const url = linkUrl(key);
     if (!url) throw new Error(`unknown link: ${String(key).slice(0, 40)}`);
+    return shell.openExternal(url);
+  });
+  // BBR-104: the Chrome Web Store page browse's next step names; any other URL is refused (core/about.js isStoreUrl).
+  ipcMain.handle('openStoreLink', (_e, url) => {
+    if (!isStoreUrl(url)) throw new Error(`not a Chrome Web Store link: ${String(url).slice(0, 60)}`);
     return shell.openExternal(url);
   });
   // Every per-host action names its host; an unknown id is an error, never the first host.

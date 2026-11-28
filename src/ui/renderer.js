@@ -5,6 +5,7 @@ import {
   transportText, withHostSnapshot, TEST_LABEL, aliasOptions, aliasWarning, parseTestForm, problemBar, testResultView, updateView,
   browseView, browsersView, unpairText, BROWSERS_NOTE,
 } from './viewmodel.js';
+import { splitStoreLinks } from '../core/about.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = ['status', 'traffic', 'log', 'settings'];
@@ -129,6 +130,34 @@ for (const b of document.querySelectorAll('[data-link]')) {
     ev.preventDefault();
     bridge.openLink(b.dataset.link).catch((err) => addFlash('bad', cleanError(err.message)));
   });
+}
+
+// BBR-104: browse's next step names the extension's Chrome Web Store page; show it as a link, with Copy.
+let nextStepShown = null;
+function renderNextStep(text) {
+  if (text === nextStepShown) return; // re-rendered on every poll: keep a selection the user is making
+  nextStepShown = text;
+  const p = $('nextStepText');
+  p.replaceChildren();
+  let storeUrl = null;
+  for (const seg of splitStoreLinks(text)) {
+    if (seg.text != null) { p.append(seg.text); continue; }
+    storeUrl ??= seg.url;
+    const a = document.createElement('button');
+    a.className = 'link selectable';
+    a.textContent = seg.url;
+    a.title = 'Open in your browser';
+    a.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      bridge.openStoreLink(seg.url).catch((err) => addFlash('bad', cleanError(err.message)));
+    });
+    p.append(a);
+  }
+  const copy = $('btnCopyStoreLink');
+  copy.hidden = !storeUrl;
+  copy.onclick = storeUrl
+    ? () => bridge.copy(storeUrl).then(() => addFlash('ok', 'Copied the Chrome Web Store link.'), (err) => addFlash('bad', cleanError(err.message)))
+    : null;
 }
 
 // ---------- message bars ----------
@@ -269,7 +298,7 @@ function render() {
   $('autoupdate').textContent = st?.autoUpdate ?? 'unknown';
   const next = st?.nextStep && st.extensionConnected !== true && s.connected ? st.nextStep : '';
   $('nextStep').hidden = !next;
-  $('nextStepText').textContent = next;
+  renderNextStep(next);
   $('sbChecked').textContent = s.statusAt ? `${hostTitle(s)} checked ${fmtTime(s.statusAt)}` : 'Not checked yet';
 
   renderBrowsers(s);
