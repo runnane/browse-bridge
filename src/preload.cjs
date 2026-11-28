@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('bridge', {
   about: invoke('about'),
   // Open a link by its key in core/about.js's LINKS, in the system browser; any other key is refused in main.
   openLink: invoke('openLink'),
+  // BBR-104: open a Chrome Web Store detail URL from browse's next step; main refuses any other URL.
+  openStoreLink: invoke('openStoreLink'),
   // Per-host actions: each takes the host id (HOST_ACTIONS in core/hosts.js).
   connect: invoke('connect'),
   disconnect: invoke('disconnect'),
