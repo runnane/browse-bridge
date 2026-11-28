@@ -347,12 +347,12 @@ async function runUpdateCheck() {
  * every host. A refusal is kept for the About dialog and nothing restarts.
  */
 async function runUpdate() {
-  // A packaged build: the update is already downloaded; every host stops in quit(), it installs on that quit, then relaunches.
+  // A packaged build: the update is already downloaded; every host stops in quit(), then core/appupdate.js
+  // installs and starts the new file from the 'quit' event. Never app.relaunch here (BBR-105: no_new_privs).
   if (appUpdates) {
-    // The relaunch is registered from the 'quit' event, after electron-updater's install handler (BBR-83): a renamed install changes the path.
     await appUpdates.installNow({
-      relaunch: (installedPath) => app.relaunch({ execPath: installedPath ?? menuArgv()[0], args: [] }),
       onQuit: (fn) => app.once('quit', () => fn()),
+      releaseLock: () => app.releaseSingleInstanceLock(),
       quit,
     });
     return { ok: true };

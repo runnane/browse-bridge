@@ -19,7 +19,7 @@ import {
  */
 function fakeUpdater({ nextVersion = '0.2.0', checkAnswer } = {}) {
   const u = new EventEmitter();
-  u.calls = { checkForUpdates: 0, downloadUpdate: 0, quitAndInstall: 0, setFeedURL: [] };
+  u.calls = { checkForUpdates: 0, downloadUpdate: 0, quitAndInstall: 0, install: [], setFeedURL: [] };
   u.autoDownload = true; // electron-updater's defaults: the module must turn both off
   u.autoInstallOnAppQuit = true;
   u.logger = console;
@@ -34,6 +34,22 @@ function fakeUpdater({ nextVersion = '0.2.0', checkAnswer } = {}) {
     return ['/home/u/.cache/browse-bridge-updater/pending/browse-bridge-x86_64.AppImage'];
   };
   u.quitAndInstall = () => { u.calls.quitAndInstall += 1; };
+  /**
+   * electron-updater 6.8.11's BaseUpdater.install: once per process (a second
+   * call is ignored and returns false), then AppImageUpdater.doInstall, which
+   * emits appimage-filename-updated when the running name carries a version
+   * (`u.renameTo`), and spawns the destination only when isForceRunAfter.
+   */
+  u.installCalled = false;
+  u.renameTo = null;
+  u.install = (isSilent = false, isForceRunAfter = false) => {
+    u.calls.install.push([isSilent, isForceRunAfter]);
+    if (u.installCalled) return false;
+    u.installCalled = true;
+    if (u.renameTo) u.emit('appimage-filename-updated', u.renameTo);
+    if (isForceRunAfter) u.calls.started = u.renameTo ?? 'the running path';
+    return true;
+  };
   u.setFeedURL = (opts) => { u.calls.setFeedURL.push(opts); };
   return u;
 }
@@ -131,65 +147,98 @@ test('appupdate: a finished download never restarts the app; it installs on quit
 
 /**
  * A fake Electron app's 'quit' event with electron-updater's ordering: its
- * install handler is registered at download time (before the click), the
- * app's own relaunch handler at the click. `renameTo` makes the install behave
- * like a version-carrying file name: it emits appimage-filename-updated.
+ * install-on-quit handler (BaseUpdater.addQuitHandler) is registered at
+ * download time, before the click, and reads autoInstallOnAppQuit at quit
+ * time; the app's own handler is registered at the click, so it runs second.
  */
-function fakeQuitting(updater, { renameTo = null } = {}) {
+function fakeQuitting(updater) {
   const app = new EventEmitter();
   const order = [];
+  const install = updater.install;
+  updater.install = (...args) => { order.push(`install(${args.join(', ')})`); return install(...args); };
   app.once('quit', () => {
-    order.push('install');
-    if (renameTo) updater.emit('appimage-filename-updated', renameTo);
+    order.push('updater-quit-handler');
+    if (!updater.installCalled && updater.autoInstallOnAppQuit) updater.install(true, false);
   });
   return {
     order,
-    onQuit: (fn) => app.once('quit', () => { order.push('relaunch-registered'); fn(); }),
+    onQuit: (fn) => app.once('quit', () => { order.push('app-quit-handler'); fn(); }),
+    releaseLock: () => order.push('release-lock'),
     quit: async () => { order.push('quit'); app.emit('quit', {}, 0); },
   };
 }
 
-test('appupdate: Update and Restart runs the clean quit, relaunches from the quit event, and never calls quitAndInstall', async () => {
+test('appupdate: Update and Restart runs the clean quit, then installs AND starts the new file from the main process, never app.relaunch (BBR-105)', async () => {
+  const { pu, updater, lines } = make();
+  pu.follow(true);
+  await settle();
+  updater.emit('update-downloaded', { version: '0.2.0' });
+  const q = fakeQuitting(updater);
+  await pu.installNow({ onQuit: q.onQuit, releaseLock: q.releaseLock, quit: q.quit });
+  // The restart is electron-updater's isForceRunAfter spawn, made once, from the app's own quit handler.
+  assert.deepEqual(updater.calls.install, [[true, true]], 'one install, silent, with isForceRunAfter: it spawns the installed file');
+  assert.equal(updater.calls.started, 'the running path', 'the file kept its name: the same path starts again');
+  assert.deepEqual(q.order, ['quit', 'updater-quit-handler', 'app-quit-handler', 'release-lock', 'install(true, true)'], 'the lock is free before the new instance is spawned');
+  assert.equal(updater.autoInstallOnAppQuit, false, 'its own install-on-quit stands aside: it would install with no restart');
+  assert.equal(updater.calls.quitAndInstall, 0, 'quitAndInstall would quit without stopping the hosts');
+  assert.equal(updateSummary(pu.view()).line, 'Updating browse-bridge…');
+  assert.ok(lines().includes('info browse-bridge 0.2.0 installed; starting it at the same path'), lines().join('\n'));
+});
+
+test('appupdate: a renamed install (appimage-filename-updated during the install) starts at the NEW path (BBR-83)', async () => {
+  const changed = [];
+  const { pu, updater, lines } = make({ onPathChanged: (p) => changed.push(p) });
+  pu.follow(true);
+  await settle();
+  updater.emit('update-downloaded', { version: '0.2.0' });
+  updater.renameTo = '/home/u/Apps/browse-bridge-x86_64.AppImage';
+  const q = fakeQuitting(updater);
+  await pu.installNow({ onQuit: q.onQuit, releaseLock: q.releaseLock, quit: q.quit });
+  assert.deepEqual(changed, ['/home/u/Apps/browse-bridge-x86_64.AppImage'], 'autostart and the menu entry follow too');
+  assert.deepEqual(updater.calls.install, [[true, true]]);
+  assert.equal(updater.calls.started, '/home/u/Apps/browse-bridge-x86_64.AppImage');
+  assert.ok(lines().includes('info browse-bridge 0.2.0 installed; starting /home/u/Apps/browse-bridge-x86_64.AppImage'), lines().join('\n'));
+});
+
+test('appupdate: an install that does not happen is said in the log, and never throws out of the quit event', async () => {
+  const { pu, updater, lines } = make();
+  pu.follow(true);
+  await settle();
+  updater.emit('update-downloaded', { version: '0.2.0' });
+  updater.install = (...a) => { updater.calls.install.push(a); return false; };
+  const q = fakeQuitting(updater);
+  q.releaseLock = () => { throw new Error('lock gone'); };
+  await pu.installNow({ onQuit: q.onQuit, releaseLock: q.releaseLock, quit: q.quit });
+  assert.deepEqual(updater.calls.install, [[true, true]], 'a lock that cannot be released does not stop the install');
+  assert.ok(lines().includes('warn could not release the single-instance lock: lock gone'), lines().join('\n'));
+  assert.ok(lines().includes('error browse-bridge 0.2.0 was not installed, and nothing restarts: start browse-bridge again by hand'), lines().join('\n'));
+});
+
+test('appupdate: a plain quit after a download installs with no restart (the install-on-quit path is unchanged)', async () => {
   const { pu, updater } = make();
   pu.follow(true);
   await settle();
   updater.emit('update-downloaded', { version: '0.2.0' });
   const q = fakeQuitting(updater);
-  const targets = [];
-  await pu.installNow({ relaunch: (p) => targets.push(p), onQuit: q.onQuit, quit: q.quit });
-  assert.deepEqual(q.order, ['quit', 'install', 'relaunch-registered']);
-  assert.deepEqual(targets, [undefined], 'the file kept its name: the caller relaunches the running path');
-  assert.equal(updater.autoInstallOnAppQuit, true, 'the install rides on the clean quit');
-  assert.equal(updater.calls.quitAndInstall, 0, 'quitAndInstall would quit without stopping the hosts');
-  assert.equal(updateSummary(pu.view()).line, 'Updating browse-bridge…');
-});
-
-test('appupdate: a renamed install (appimage-filename-updated during the quit) is relaunched at the NEW path (BBR-83)', async () => {
-  const changed = [];
-  const { pu, updater } = make({ onPathChanged: (p) => changed.push(p) });
-  pu.follow(true);
-  await settle();
-  updater.emit('update-downloaded', { version: '0.2.0' });
-  const q = fakeQuitting(updater, { renameTo: '/home/u/Apps/browse-bridge-0.2.0.AppImage' });
-  const targets = [];
-  await pu.installNow({ relaunch: (p) => targets.push(p), onQuit: q.onQuit, quit: q.quit });
-  assert.deepEqual(changed, ['/home/u/Apps/browse-bridge-0.2.0.AppImage'], 'autostart and the menu entry follow too');
-  assert.deepEqual(targets, ['/home/u/Apps/browse-bridge-0.2.0.AppImage']);
+  await q.quit();
+  assert.deepEqual(updater.calls.install, [[true, false]]);
+  assert.equal(updater.calls.started, undefined, 'nothing is started by a plain quit');
 });
 
 test('appupdate: Update and Restart refuses before a download, and while off', async () => {
   const quit = async () => assert.fail('quit must not run');
-  const relaunch = () => assert.fail('relaunch must not run');
+  const onQuit = () => assert.fail('onQuit must not run');
   const a = make({ updater: fakeUpdater({ checkAnswer: () => ({}) }) });
   a.pu.follow(true);
   await settle();
-  await assert.rejects(a.pu.installNow({ relaunch, quit }), /No update is downloaded yet/);
+  await assert.rejects(a.pu.installNow({ onQuit, quit }), /No update is downloaded yet/);
   const b = make();
   b.pu.follow(true);
   await settle();
   b.updater.emit('update-downloaded', { version: '0.2.0' });
   b.pu.follow(false);
-  await assert.rejects(b.pu.installNow({ relaunch, quit }), /Checking for updates is off/);
+  await assert.rejects(b.pu.installNow({ onQuit, quit }), /Checking for updates is off/);
+  assert.deepEqual(b.updater.calls.install, [], 'nothing installs on a refusal');
 });
 
 // ---------- Proof 3: the smoke hooks never fetch ----------
@@ -211,7 +260,7 @@ test('appupdate: the headless test hooks never fetch, and BB_SMOKE_UPDATE shows 
   const s = updateSummary(pu.view());
   assert.equal(s.line, 'Update available: browse-bridge 0.9.0');
   assert.match(s.detail, /installs when browse-bridge quits/);
-  await assert.rejects(pu.installNow({ relaunch: () => {}, quit: async () => {} }), /headless test hooks do not install/);
+  await assert.rejects(pu.installNow({ onQuit: () => {}, quit: async () => {} }), /headless test hooks do not install/);
   assert.equal(isSmokeHook({}), false);
 });
 
