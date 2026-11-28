@@ -276,10 +276,15 @@ WebSocket) to click the real DOM controls:
   main process**, under `/tmp/.mount_*`. A forked child keeps the AppImage's
   own path as `/proc/<pid>/exe` and serves the FUSE mount; it is reparented
   to the user's systemd.
-- Chromium rewrites the argv and environ area. So
-  `/proc/<electron pid>/environ` is unreadable for `$APPIMAGE` or a tag
-  variable. Read the runtime process's environ instead, and find Electron
-  processes with `ps` by their `/tmp/.mount_*` path.
+- A search of `/proc/*/environ` for a tag variable set at launch found only
+  the runtime (FUSE) process, never the Electron processes. Find those with
+  `ps` by their `/tmp/.mount_*` path.
+- `/proc/<pid>/environ` holds the environment a process was started with.
+  A fresh runtime's `APPIMAGE` there is empty, because the runtime sets it
+  later. A relaunched process's `APPIMAGE` there is the value inherited from
+  the old process, which names the old file in the renamed case. So prove the
+  path with `/proc/<runtime pid>/exe`, the `started <version>` line in
+  `app.log`, and the autostart `Exec=` line.
 - The relaunch shows up as `<mount>/browse-bridge --type=relauncher --no-sandbox --- <target>`.
   Sample `ps` every 50 ms across the click to catch it.
 - The relaunched process's stderr does not reach the app log or the
