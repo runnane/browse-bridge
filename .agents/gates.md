@@ -295,18 +295,40 @@ WebSocket) to click the real DOM controls:
   the old process, which names the old file in the renamed case. So prove the
   path with `/proc/<runtime pid>/exe`, the `started <version>` line in
   `app.log`, and the autostart `Exec=` line.
-- The relaunch shows up as `<mount>/browse-bridge --type=relauncher --no-sandbox --- <target>`.
-  Sample `ps` every 50 ms across the click to catch it.
-- The relaunched process's stderr does not reach the app log or the
-  launcher's stderr. To see what a relaunched AppImage prints, serve a wrapper
+- Tell this run's processes from the user's own browse-bridge: the FUSE
+  source in `/proc/self/mountinfo` is only the file's **basename**, so it
+  does not name the run. The Electron main of a run is the `/tmp/.mount_*`
+  process with no `--type=` that holds a file under that run's
+  `XDG_CONFIG_HOME` open (`/proc/<pid>/fd`). Its runtime is the process
+  whose `/proc/<pid>/exe` is a file in the run's directory (BBR-105).
+- The restarted process's stderr does not reach the app log or the
+  launcher's stderr. To see what a restarted AppImage prints, serve a wrapper
   script as the N+1 "AppImage" that logs and then runs the real one, with its
   sha512 in `latest-linux.yml`.
 
-**What it found.** The process that `app.relaunch` starts runs with
-`NoNewPrivs: 1`. The setuid `fusermount3` cannot mount the new AppImage, so
-Update and Restart installs the update but nothing comes back (BBR-105). With
-`APPIMAGE_EXTRACT_AND_RUN=1` in the app's environment, the app does come
-back; that run is the positive control.
+**What it found.** Up to BBR-105 the restart was `app.relaunch`. It showed up
+as `<mount>/browse-bridge --type=relauncher --no-sandbox --- <target>`, and
+the process it starts runs with `NoNewPrivs: 1`. The setuid `fusermount3`
+cannot mount the new AppImage, so Update and Restart installed the update but
+nothing came back. With `APPIMAGE_EXTRACT_AND_RUN=1` in the app's
+environment, the app did come back; that run was the positive control.
+
+**Since BBR-105** the restart is electron-updater's `install(true, true)`,
+spawned from the Electron main (`NoNewPrivs: 0`). `app.log` shows
+`Install: isSilent: true, isForceRunAfter: true`, then
+`Executing: <installed path>`, then `started <N+1>`. Measured on 2026-11-28
+for a version-less name and a renamed `browse-bridge-0.1.0.AppImage`: each
+came back with a new pid and a new KWin window, the renamed one as
+`browse-bridge-x86_64.AppImage`. The same run with N built from the pre-fix
+tree installed the update and brought nothing back: the negative control.
+The restarted instance still holds the old image's files open, so the old
+runtime and the deleted file stay alive until it quits (BBR-107).
+
+**The window's renderer did not load on that day's main** (BBR-106), so the
+About button never rendered. The run called the same IPC as its click
+handler, `window.bridge.updateNow()`, over CDP. It first checked that
+`window.bridge.state()` returned `update.canUpdate: true`. Use the DOM click
+above whenever the renderer loads.
 
 ## CI
 

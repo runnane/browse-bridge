@@ -4,10 +4,12 @@
  * updater injected, so the tests drive a fake and never import Electron:
  *
  *   notify, then download, then install on quit. The app never calls
- *   quitAndInstall by itself: a restart drops every tunnel. The user's click
- *   on Update and Restart stops every host through the app's clean quit(),
- *   and the install runs on that quit (autoInstallOnAppQuit), then the app is
- *   relaunched (main.js passes both in).
+ *   quitAndInstall by itself: a restart drops every tunnel. A plain quit
+ *   installs (autoInstallOnAppQuit) and starts nothing. The user's click on
+ *   Update and Restart stops every host through the app's clean quit(), then
+ *   installs from the 'quit' event with install(true, true), which starts the
+ *   installed file from the main process (main.js passes the quit in; see
+ *   installNow for why this is not app.relaunch, BBR-105).
  *
  * The one setting is the existing Check for updates (`checkUpdates`): off
  * means no check, no download, and a download already made is not installed
@@ -16,7 +18,7 @@
  *
  * The injected updater is electron-updater's autoUpdater, or anything with
  * the same shape: an EventEmitter with checkForUpdates(), downloadUpdate(),
- * quitAndInstall(), and the autoDownload / autoInstallOnAppQuit / logger
+ * install(isSilent, isForceRunAfter), and the autoDownload / autoInstallOnAppQuit / logger
  * properties (setFeedURL() only for the test feed).
  */
 import { UPDATE_CHECK_INTERVAL_MS, scrubLine } from './updater.js';
@@ -257,32 +259,59 @@ export class PackagedUpdates {
 
   /**
    * The user's click on Update and Restart: the update must be downloaded and
-   * the setting on. Run the app's clean quit(), which stops every host;
-   * electron-updater installs on that quit. Never quitAndInstall, which would
-   * quit without stopping the hosts first.
+   * the setting on. Run the app's clean quit(), which stops every host, then
+   * install and start the new file from the app's 'quit' event (`onQuit`).
+   * Never quitAndInstall, which would quit without stopping the hosts first.
    *
-   * The relaunch is registered from the app's 'quit' event (`onQuit`), not
-   * before the quit (BBR-83): electron-updater installs inside its own 'quit'
-   * handler, registered at download time and so ahead of this one, and when
-   * the running file's name carries a version that install writes the new file
-   * under a new name and emits appimage-filename-updated. Registered after it,
-   * `relaunch(path)` gets that new path (undefined: the file kept its name).
-   * Electron's app.relaunch only registers; the new process starts once this
-   * one has exited, so registering inside 'quit' is in time.
+   * The restart is never Electron's app.relaunch (BBR-105). The process its
+   * relauncher starts runs with no_new_privs, so the AppImage runtime's setuid
+   * fusermount3 cannot mount the new file and it exits at once: the update
+   * installed and nothing came back. Instead electron-updater's
+   * install(isSilent, isForceRunAfter = true) runs here, in the main process
+   * (no_new_privs off): it moves the download into place and spawns the
+   * DESTINATION detached, so a renamed install (BBR-83: a file name carrying a
+   * version is replaced by the new name, appimage-filename-updated) starts
+   * under its new name by construction.
+   *
+   * electron-updater's own install-on-quit handler was registered at download
+   * time, so it runs ahead of this one; left on, it would install with no
+   * restart and this install would be ignored. So it is turned off here, and
+   * it reads the flag at quit time. The single-instance lock is released just
+   * before the spawn (`releaseLock`), or the new instance could find this one
+   * still holding it and exit.
    */
-  async installNow({ relaunch, quit, onQuit }) {
+  async installNow({ quit, onQuit, releaseLock = () => {} }) {
     if (this.updating) throw new Error('An update is already being installed.');
     if (this.smoke) throw new Error('The headless test hooks do not install updates.');
     if (!this.enabled) throw new Error('Checking for updates is off, so no update is installed.');
     if (this.result?.status !== 'available' || !this.result.downloaded) throw new Error('No update is downloaded yet: check for one first.');
     this.updating = true;
     this.stop();
-    this.updater.autoInstallOnAppQuit = true;
-    this.logger.info(LOG_SOURCE, `installing browse-bridge ${this.result.version}: every host stops, then it installs and restarts`);
+    this.updater.autoInstallOnAppQuit = false;
+    const version = this.result.version;
+    this.logger.info(LOG_SOURCE, `installing browse-bridge ${version}: every host stops, then it installs and restarts`);
     this.onChange();
     this.installedPath = null;
-    onQuit(() => relaunch(this.installedPath ?? undefined));
+    onQuit(() => this.#installAndRestart(version, releaseLock));
     await quit();
+  }
+
+  /** Inside the app's 'quit' event, after every host stopped: install, and start the installed file. Never throws. */
+  #installAndRestart(version, releaseLock) {
+    try {
+      releaseLock();
+    } catch (err) {
+      this.logger.warn(LOG_SOURCE, `could not release the single-instance lock: ${updateFailure(err)}`);
+    }
+    let started = false;
+    try {
+      // isSilent, isForceRunAfter: electron-updater returns false (and emits 'error') rather than throw.
+      started = this.updater.install(true, true) === true;
+    } catch (err) {
+      this.#failed(err);
+    }
+    if (started) this.logger.info(LOG_SOURCE, `browse-bridge ${version} installed; starting ${this.installedPath ?? 'it at the same path'}`);
+    else this.logger.error(LOG_SOURCE, `browse-bridge ${version} was not installed, and nothing restarts: start browse-bridge again by hand`);
   }
 
   /** What updateSummary (core/updater.js) reads. */
