@@ -106,6 +106,16 @@ name. Re-measure when the pin moves past 0.1.5.
 `node --test` runs files **in parallel**, so the two files' ports must never
 overlap. That happened once and made both tests fail on each other's relay.
 
+The ports are fixed, so **two gate runs on one machine collide** too, even from
+different worktrees. Measured 2026-11-28 (BBR-99): an orchestrator's
+detached-main gate and a subagent's gate ran at the same time, each holding an
+`agent-gate-admit` slot. The subagent's sshd could not bind 39922 in one run
+and 39924 in another, so its `ssh.test.js` / `sshtest-sshd.test.js` failed. The
+admission slots limit load; they do not keep two runs off the same port. Run
+full gates on one machine one at a time. Treat a "cannot bind 399xx" failure as
+a collision first: check `ss -ltnp` for a gate in another tree before calling it
+a defect.
+
 ## The ssh guard (BBR-60)
 
 `npm test` and `npm run gates` set `BB_FORBID_SSH=1`. With it, `assertSshAllowed`
