@@ -5,8 +5,13 @@ import { Logger } from '../src/core/log.js';
 import { checkSmoke } from '../scripts/check-smoke.js';
 import { UPDATE_LABEL } from '../src/core/labels.js';
 import { UPDATE_CHECK_INTERVAL_MS, updateSummary } from '../src/core/updater.js';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
-  E2E_QUIT_ENV, FEED_ENV, PackagedUpdates, UPDATER_LOAD_FAILED, isSmokeHook, loadAutoUpdater, testFeedUrl, updateFailure, updaterLogger,
+  E2E_QUIT_ENV, FEED_ENV, PackagedUpdates, RESTART_SCRIPT, UPDATER_LOAD_FAILED, isSmokeHook, loadAutoUpdater, restartCommand, restartEnv,
+  testFeedUrl, updateFailure, updaterLogger,
 } from '../src/core/appupdate.js';
 
 // ---------- a fake electron-updater: no test here imports electron-updater or reaches the network ----------
@@ -63,6 +68,36 @@ function fakeTimers() {
 }
 
 const settle = () => new Promise((r) => setImmediate(r));
+
+/** A fake child_process.spawn: records each call, returns a child with on() and unref(). Never starts anything. */
+function fakeSpawn(order) {
+  const calls = [];
+  const spawn = (command, args, options) => {
+    order?.push(`spawn ${args.at(-1)}`);
+    const child = new EventEmitter();
+    child.unrefed = false;
+    child.unref = () => { child.unrefed = true; };
+    calls.push({ command, args, options, child });
+    return child;
+  };
+  return { spawn, calls };
+}
+
+/** What an Electron main started by the AppImage runtime sees: the runtime's and AppRun's variables naming its mount. */
+const MOUNT = '/tmp/.mount_browseAbC123';
+const APPIMAGE_ENV = Object.freeze({
+  APPIMAGE: '/home/u/Apps/browse-bridge-x86_64.AppImage',
+  APPDIR: MOUNT,
+  OWD: '/home/u',
+  ARGV0: '/home/u/Apps/browse-bridge-x86_64.AppImage',
+  HOME: '/home/u',
+  LANG: 'nb_NO.UTF-8',
+  WAYLAND_DISPLAY: 'wayland-0',
+  PATH: `${MOUNT}:${MOUNT}/usr/sbin:/usr/local/bin:/usr/bin`,
+  LD_LIBRARY_PATH: `${MOUNT}/usr/lib`,
+  XDG_DATA_DIRS: `${MOUNT}/usr/share/:/usr/local/share:/usr/share:/usr/share/gnome:/usr/local/share/:/usr/share/`,
+  GSETTINGS_SCHEMA_DIR: `${MOUNT}/usr/share/glib-2.0/schemas`,
+});
 
 function make({ env = {}, updater = fakeUpdater(), ...rest } = {}) {
   const logger = new Logger();
@@ -151,9 +186,8 @@ test('appupdate: a finished download never restarts the app; it installs on quit
  * download time, before the click, and reads autoInstallOnAppQuit at quit
  * time; the app's own handler is registered at the click, so it runs second.
  */
-function fakeQuitting(updater) {
+function fakeQuitting(updater, order = []) {
   const app = new EventEmitter();
-  const order = [];
   const install = updater.install;
   updater.install = (...args) => { order.push(`install(${args.join(', ')})`); return install(...args); };
   app.once('quit', () => {
@@ -168,61 +202,174 @@ function fakeQuitting(updater) {
   };
 }
 
-test('appupdate: Update and Restart runs the clean quit, then installs AND starts the new file from the main process, never app.relaunch (BBR-105)', async () => {
-  const { pu, updater, lines } = make();
-  pu.follow(true);
+/** A packaged run with a downloaded update, the restart's spawn faked, and the quit's order recorded. */
+async function downloadedRun({ env = APPIMAGE_ENV, ...rest } = {}) {
+  const order = [];
+  const sp = fakeSpawn(order);
+  const m = make({ env, spawn: sp.spawn, ...rest });
+  m.pu.follow(true);
   await settle();
-  updater.emit('update-downloaded', { version: '0.2.0' });
-  const q = fakeQuitting(updater);
+  m.updater.emit('update-downloaded', { version: '0.2.0' });
+  const q = fakeQuitting(m.updater, order);
+  return { ...m, q, order, spawned: sp.calls };
+}
+
+test('appupdate: Update and Restart runs the clean quit, installs silently, then starts the new file itself from the main process, never app.relaunch (BBR-105, BBR-107)', async () => {
+  const { pu, updater, lines, q, order, spawned } = await downloadedRun();
   await pu.installNow({ onQuit: q.onQuit, releaseLock: q.releaseLock, quit: q.quit });
-  // The restart is electron-updater's isForceRunAfter spawn, made once, from the app's own quit handler.
-  assert.deepEqual(updater.calls.install, [[true, true]], 'one install, silent, with isForceRunAfter: it spawns the installed file');
-  assert.equal(updater.calls.started, 'the running path', 'the file kept its name: the same path starts again');
-  assert.deepEqual(q.order, ['quit', 'updater-quit-handler', 'app-quit-handler', 'release-lock', 'install(true, true)'], 'the lock is free before the new instance is spawned');
-  assert.equal(updater.autoInstallOnAppQuit, false, 'its own install-on-quit stands aside: it would install with no restart');
+  // The install is electron-updater's, without its own spawn; the restart is ours, made once, from the app's quit handler.
+  assert.deepEqual(updater.calls.install, [[true, false]], 'one install, silent, without isForceRunAfter: electron-updater starts nothing itself');
+  assert.equal(updater.calls.started, undefined, 'electron-updater\'s own spawn (which passes on the old mount\'s fds) is not used');
+  assert.deepEqual(order, ['quit', 'updater-quit-handler', 'app-quit-handler', 'release-lock', 'install(true, false)', 'spawn /home/u/Apps/browse-bridge-x86_64.AppImage'],
+    'the lock is free, then the file is installed, then the installed file is started');
+  assert.equal(spawned.length, 1);
+  const [{ command, args, options, child }] = spawned;
+  assert.equal(command, '/usr/bin/env');
+  assert.deepEqual(args, ['bash', '-c', RESTART_SCRIPT, 'browse-bridge-restart', '/home/u/Apps/browse-bridge-x86_64.AppImage'], 'the file kept its name: the same path starts again');
+  assert.equal(options.detached, true);
+  assert.equal(options.stdio, 'ignore');
+  assert.equal(options.cwd, '/home/u', 'never a working directory inside the old mount');
+  assert.equal(child.unrefed, true, 'the quitting process does not wait for it');
+  // What the spawn was actually handed, not what restartEnv returns: the old mount is gone from it.
+  assert.deepEqual(options.env, {
+    HOME: '/home/u',
+    LANG: 'nb_NO.UTF-8',
+    WAYLAND_DISPLAY: 'wayland-0',
+    PATH: '/usr/local/bin:/usr/bin',
+    XDG_DATA_DIRS: '/usr/local/share:/usr/share:/usr/share/gnome:/usr/local/share/:/usr/share/',
+  }, 'the restart starts with none of the old mount\'s environment');
+  assert.equal(updater.autoInstallOnAppQuit, false, 'its own install-on-quit stands aside: it would install first and ignore ours');
   assert.equal(updater.calls.quitAndInstall, 0, 'quitAndInstall would quit without stopping the hosts');
   assert.equal(updateSummary(pu.view()).line, 'Updating browse-bridge…');
-  assert.ok(lines().includes('info browse-bridge 0.2.0 installed; starting it at the same path'), lines().join('\n'));
+  assert.ok(lines().includes('info browse-bridge 0.2.0 installed; starting /home/u/Apps/browse-bridge-x86_64.AppImage'), lines().join('\n'));
 });
 
 test('appupdate: a renamed install (appimage-filename-updated during the install) starts at the NEW path (BBR-83)', async () => {
   const changed = [];
-  const { pu, updater, lines } = make({ onPathChanged: (p) => changed.push(p) });
-  pu.follow(true);
-  await settle();
-  updater.emit('update-downloaded', { version: '0.2.0' });
+  const { pu, updater, lines, q, order, spawned } = await downloadedRun({
+    env: { ...APPIMAGE_ENV, APPIMAGE: '/home/u/Apps/browse-bridge-0.1.0.AppImage', ARGV0: '/home/u/Apps/browse-bridge-0.1.0.AppImage' },
+    onPathChanged: (p) => changed.push(p),
+  });
   updater.renameTo = '/home/u/Apps/browse-bridge-x86_64.AppImage';
-  const q = fakeQuitting(updater);
   await pu.installNow({ onQuit: q.onQuit, releaseLock: q.releaseLock, quit: q.quit });
   assert.deepEqual(changed, ['/home/u/Apps/browse-bridge-x86_64.AppImage'], 'autostart and the menu entry follow too');
-  assert.deepEqual(updater.calls.install, [[true, true]]);
-  assert.equal(updater.calls.started, '/home/u/Apps/browse-bridge-x86_64.AppImage');
+  assert.deepEqual(updater.calls.install, [[true, false]]);
+  assert.deepEqual(order.slice(-2), ['install(true, false)', 'spawn /home/u/Apps/browse-bridge-x86_64.AppImage']);
+  assert.equal(spawned[0].args.at(-1), '/home/u/Apps/browse-bridge-x86_64.AppImage', 'the new name, not the old $APPIMAGE (deleted by the install)');
+  assert.equal(spawned[0].options.env.APPIMAGE, undefined);
   assert.ok(lines().includes('info browse-bridge 0.2.0 installed; starting /home/u/Apps/browse-bridge-x86_64.AppImage'), lines().join('\n'));
 });
 
-test('appupdate: an install that does not happen is said in the log, and never throws out of the quit event', async () => {
-  const { pu, updater, lines } = make();
-  pu.follow(true);
-  await settle();
-  updater.emit('update-downloaded', { version: '0.2.0' });
+test('appupdate: an install that does not happen is said in the log, starts nothing, and never throws out of the quit event', async () => {
+  const { pu, updater, lines, q, spawned } = await downloadedRun();
   updater.install = (...a) => { updater.calls.install.push(a); return false; };
-  const q = fakeQuitting(updater);
   q.releaseLock = () => { throw new Error('lock gone'); };
   await pu.installNow({ onQuit: q.onQuit, releaseLock: q.releaseLock, quit: q.quit });
-  assert.deepEqual(updater.calls.install, [[true, true]], 'a lock that cannot be released does not stop the install');
+  assert.deepEqual(updater.calls.install, [[true, false]], 'a lock that cannot be released does not stop the install');
+  assert.equal(spawned.length, 0, 'nothing is started over a failed install');
   assert.ok(lines().includes('warn could not release the single-instance lock: lock gone'), lines().join('\n'));
   assert.ok(lines().includes('error browse-bridge 0.2.0 was not installed, and nothing restarts: start browse-bridge again by hand'), lines().join('\n'));
 });
 
+test('appupdate: an installed update whose restart cannot be spawned is said in the log, and never throws out of the quit event', async () => {
+  const { pu, lines, q } = await downloadedRun({ spawn: () => { throw new Error('spawn EACCES'); } });
+  await pu.installNow({ onQuit: q.onQuit, releaseLock: q.releaseLock, quit: q.quit });
+  assert.ok(lines().includes('error browse-bridge 0.2.0 was installed, but /home/u/Apps/browse-bridge-x86_64.AppImage could not be started (spawn EACCES): start browse-bridge again by hand'), lines().join('\n'));
+  const { pu: pu2, lines: lines2, q: q2, spawned } = await downloadedRun({ env: { HOME: '/home/u' } });
+  await pu2.installNow({ onQuit: q2.onQuit, releaseLock: q2.releaseLock, quit: q2.quit });
+  assert.equal(spawned.length, 0);
+  assert.ok(lines2().includes('error browse-bridge 0.2.0 was installed, but $APPIMAGE is not set, so nothing restarts: start browse-bridge again by hand'), lines2().join('\n'));
+});
+
 test('appupdate: a plain quit after a download installs with no restart (the install-on-quit path is unchanged)', async () => {
-  const { pu, updater } = make();
-  pu.follow(true);
-  await settle();
-  updater.emit('update-downloaded', { version: '0.2.0' });
-  const q = fakeQuitting(updater);
+  const { updater, q, spawned } = await downloadedRun();
   await q.quit();
   assert.deepEqual(updater.calls.install, [[true, false]]);
   assert.equal(updater.calls.started, undefined, 'nothing is started by a plain quit');
+  assert.equal(spawned.length, 0, 'and no restart is spawned');
+});
+
+// ---------- the restart's environment and launcher (BBR-107) ----------
+
+test('appupdate: restartEnv drops exactly the old mount\'s variables and entries, and keeps the rest', () => {
+  const env = { ...APPIMAGE_ENV, APPIMAGE_SILENT_INSTALL: 'true', APPIMAGE_EXIT_AFTER_INSTALL: 'true', LD_PRELOAD: '/usr/lib/libfoo.so', SHELL: '/bin/zsh' };
+  const before = JSON.stringify(env);
+  assert.deepEqual(restartEnv(env), {
+    HOME: '/home/u',
+    LANG: 'nb_NO.UTF-8',
+    WAYLAND_DISPLAY: 'wayland-0',
+    PATH: '/usr/local/bin:/usr/bin',
+    XDG_DATA_DIRS: '/usr/local/share:/usr/share:/usr/share/gnome:/usr/local/share/:/usr/share/',
+    LD_PRELOAD: '/usr/lib/libfoo.so',
+    SHELL: '/bin/zsh',
+  });
+  assert.equal(JSON.stringify(env), before, 'the input is not changed');
+});
+
+test('appupdate: restartEnv keeps a list\'s own entries, leaves an unset LD_LIBRARY_PATH unset, and never leaves one empty', () => {
+  // AppRun prefixed the mount to the user's own LD_LIBRARY_PATH: the user's part stays.
+  assert.equal(restartEnv({ APPDIR: MOUNT, LD_LIBRARY_PATH: `${MOUNT}/usr/lib:/opt/cuda/lib64` }).LD_LIBRARY_PATH, '/opt/cuda/lib64');
+  // Unset stays unset.
+  assert.equal('LD_LIBRARY_PATH' in restartEnv({ APPDIR: MOUNT, PATH: '/usr/bin' }), false);
+  // Only the mount's entry, or empty: removed, not set to "" (an empty entry means the current directory).
+  assert.equal('LD_LIBRARY_PATH' in restartEnv({ APPDIR: MOUNT, LD_LIBRARY_PATH: `${MOUNT}/usr/lib` }), false);
+  assert.equal('LD_LIBRARY_PATH' in restartEnv({ APPDIR: MOUNT, LD_LIBRARY_PATH: '' }), false);
+  assert.equal(restartEnv({ APPDIR: MOUNT, PATH: `${MOUNT}::/usr/bin:` }).PATH, '/usr/bin');
+  // A directory that merely starts with the mount's name is somebody else's.
+  assert.equal(restartEnv({ APPDIR: MOUNT, PATH: `${MOUNT}x/bin:${MOUNT}/usr/sbin:/usr/bin` }).PATH, `${MOUNT}x/bin:/usr/bin`);
+  // A trailing slash on APPDIR changes nothing.
+  assert.equal(restartEnv({ APPDIR: `${MOUNT}/`, GSETTINGS_SCHEMA_DIR: `${MOUNT}/usr/share/glib-2.0/schemas:/usr/share/glib-2.0/schemas` }).GSETTINGS_SCHEMA_DIR, '/usr/share/glib-2.0/schemas');
+  // No APPDIR (not started by an AppImage runtime): the lists are kept as they are.
+  assert.deepEqual(restartEnv({ APPIMAGE: '/a/b.AppImage', PATH: '/usr/local/bin:/usr/bin', LD_LIBRARY_PATH: '/opt/lib' }), { PATH: '/usr/local/bin:/usr/bin', LD_LIBRARY_PATH: '/opt/lib' });
+});
+
+test('appupdate: restartCommand is a detached bash launcher that takes the path as an argument, with a cwd outside the mount', () => {
+  const tricky = '/home/u/My Apps/$(touch x) browse-bridge.AppImage';
+  const { command, args, options } = restartCommand(tricky, { ...APPIMAGE_ENV, OWD: MOUNT });
+  assert.equal(command, '/usr/bin/env');
+  assert.deepEqual(args, ['bash', '-c', RESTART_SCRIPT, 'browse-bridge-restart', tricky], 'the path is $1, never part of the script');
+  assert.ok(!RESTART_SCRIPT.includes('browse-bridge'), 'the script names no path');
+  assert.deepEqual({ ...options, env: undefined }, { detached: true, stdio: 'ignore', cwd: '/home/u', env: undefined });
+  assert.equal(restartCommand('/a.AppImage', { APPDIR: MOUNT }).options.cwd, '/', 'no HOME: the root directory');
+  assert.equal(restartCommand('/a.AppImage', { HOME: 'relative' }).options.cwd, '/');
+});
+
+/**
+ * The real launcher, run by bash, under a parent that holds files open the
+ * way Chromium does (no close-on-exec, two-digit fd numbers). The target it
+ * execs records its own fds and environment. The same target exec'd without
+ * the launcher sees the marker: the fixture is hostile, so the launcher's
+ * result means something.
+ */
+test('appupdate: the restart launcher passes on no fd above 2 and none of the old mount\'s environment (BBR-107)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bb-restart-'));
+  try {
+    const marker = join(dir, 'held-open-like-app.asar');
+    writeFileSync(marker, 'x');
+    const target = join(dir, 'target.sh');
+    writeFileSync(target, '#!/usr/bin/env bash\nfor f in /proc/self/fd/*; do readlink "$f"; done > "$BB_TEST_OUT.fds"\nenv > "$BB_TEST_OUT.env"\n', { mode: 0o755 });
+    // Holds the marker on fds 23 and 47 (not close-on-exec), then execs the given command line.
+    const holder = ['bash', '-c', 'exec 23<"$1" 47<"$1"; shift; exec "$@"', 'holder', marker];
+    const run = (out, cmd, args, options) => {
+      const env = { ...options.env, BB_TEST_OUT: out };
+      const r = spawnSync('/usr/bin/env', [...holder, cmd, ...args], { ...options, stdio: 'ignore', env, timeout: 10_000 });
+      assert.equal(r.status, 0, `exit ${r.status} ${r.signal ?? ''} ${r.error ?? ''}`);
+      return { fds: readFileSync(`${out}.fds`, 'utf8').split('\n').filter(Boolean), env: readFileSync(`${out}.env`, 'utf8') };
+    };
+    const hostEnv = { ...APPIMAGE_ENV, PATH: `${MOUNT}:${MOUNT}/usr/sbin:${process.env.PATH}`, HOME: dir };
+    const { command, args, options } = restartCommand(target, hostEnv);
+
+    const control = run(join(dir, 'control'), target, [], { env: hostEnv });
+    assert.equal(control.fds.filter((l) => l === marker).length, 2, `control: without the launcher the target holds the marker twice:\n${control.fds.join('\n')}`);
+    assert.match(control.env, /^APPDIR=\/tmp\/\.mount_browseAbC123$/m, 'control: and sees the old mount');
+
+    const launched = run(join(dir, 'launched'), command, args, options);
+    assert.deepEqual(launched.fds.filter((l) => l === marker), [], `the launched file holds none of the parent's files:\n${launched.fds.join('\n')}`);
+    assert.equal(launched.env.includes(MOUNT), false, `the launched file's environment names no old mount path:\n${launched.env}`);
+    assert.match(launched.env, /^LANG=nb_NO\.UTF-8$/m, 'the rest of the environment is passed on');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('appupdate: Update and Restart refuses before a download, and while off', async () => {

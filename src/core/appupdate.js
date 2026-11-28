@@ -7,9 +7,10 @@
  *   quitAndInstall by itself: a restart drops every tunnel. A plain quit
  *   installs (autoInstallOnAppQuit) and starts nothing. The user's click on
  *   Update and Restart stops every host through the app's clean quit(), then
- *   installs from the 'quit' event with install(true, true), which starts the
- *   installed file from the main process (main.js passes the quit in; see
- *   installNow for why this is not app.relaunch, BBR-105).
+ *   installs from the 'quit' event with install(true, false) and starts the
+ *   installed file from the main process through restartCommand (main.js
+ *   passes the quit in; see installNow for why this is neither app.relaunch,
+ *   BBR-105, nor electron-updater's own spawn, BBR-107).
  *
  * The one setting is the existing Check for updates (`checkUpdates`): off
  * means no check, no download, and a download already made is not installed
@@ -21,6 +22,7 @@
  * install(isSilent, isForceRunAfter), and the autoDownload / autoInstallOnAppQuit / logger
  * properties (setFeedURL() only for the test feed).
  */
+import { spawn as nodeSpawn } from 'node:child_process';
 import { UPDATE_CHECK_INTERVAL_MS, scrubLine } from './updater.js';
 
 /** Test-only: a loopback `generic` feed instead of GitHub Releases. The release build never sets it. */
@@ -61,6 +63,70 @@ export function testFeedUrl(env = process.env) {
   if (!loopback) return { refused: `${FEED_ENV} must name a loopback address (127.x.y.z, localhost or [::1])` };
   if (u.username || u.password) return { refused: `${FEED_ENV} must not carry credentials` };
   return { url: u.href };
+}
+
+/** Set by the AppImage runtime or AppRun, each naming the running image or its mount: never passed to the next image (BBR-107). */
+export const MOUNT_ENV_VARS = Object.freeze(['APPDIR', 'APPIMAGE', 'OWD', 'ARGV0']);
+
+/** Colon-separated lists AppRun prefixes with the mount's directories: the mount's entries are dropped, the rest kept. */
+export const MOUNT_PATH_LISTS = Object.freeze(['LD_LIBRARY_PATH', 'PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR']);
+
+/** electron-updater's instructions to the image it runs at install time: not for the restarted app. */
+export const INSTALL_ENV_VARS = Object.freeze(['APPIMAGE_SILENT_INSTALL', 'APPIMAGE_EXIT_AFTER_INSTALL']);
+
+/**
+ * The environment the restarted AppImage starts with: this process's, minus
+ * everything that names the running image's mount (`env.APPDIR`, e.g.
+ * /tmp/.mount_browseXXXXXX). The new runtime mounts its own image and AppRun
+ * prefixes its own directories again. An inherited old-mount entry would keep
+ * nothing alive by itself, but it points the new process at files that vanish
+ * once this one exits, and it piles up with every restart. Empty list entries
+ * go too (an empty LD_LIBRARY_PATH or PATH entry means the current
+ * directory), and a list left with no entry is removed rather than set empty.
+ * Pure: returns a new object.
+ */
+export function restartEnv(env) {
+  const mount = env.APPDIR ? String(env.APPDIR).replace(/\/+$/, '') : '';
+  const inMount = (entry) => mount !== '' && (entry === mount || entry.startsWith(`${mount}/`));
+  const out = { ...env };
+  for (const k of [...MOUNT_ENV_VARS, ...INSTALL_ENV_VARS]) delete out[k];
+  for (const k of MOUNT_PATH_LISTS) {
+    if (out[k] == null) continue;
+    const kept = String(out[k]).split(':').filter((e) => e !== '' && !inMount(e));
+    if (kept.length) out[k] = kept.join(':');
+    else delete out[k];
+  }
+  return out;
+}
+
+/**
+ * The launcher's script. Chromium opens its resources (app.asar, the .pak
+ * files, icudtl.dat, …) without close-on-exec, and Node's spawn closes nothing
+ * it did not open, so a child started straight from the main process holds
+ * the old mount's files, which keeps the old FUSE runtime and the deleted old
+ * image alive (BBR-107, measured). This closes every inherited fd above 2,
+ * then execs the installed file, so the new image starts with none of them.
+ * bash, not sh: dash reads `exec 23>&-` as running a command named 23 and
+ * exits (measured, .agents/gates.md), and Chromium's fds are all above 9.
+ * AppRun is a bash script already
+ * (#!/usr/bin/env bash), so this adds no dependency.
+ */
+export const RESTART_SCRIPT = 'for f in /proc/self/fd/*; do n=${f##*/}; case $n in *[!0-9]*|0|1|2) ;; *) eval "exec $n>&-" ;; esac; done; exec "$1"';
+
+/**
+ * How Update and Restart starts the installed AppImage (BBR-107): a detached
+ * `bash -c RESTART_SCRIPT` in its own session, stdio to /dev/null, the
+ * environment from restartEnv, and a working directory outside every mount
+ * (HOME, else /). The installed path is an argument, never shell text.
+ * Returns the arguments for child_process.spawn.
+ */
+export function restartCommand(installedPath, env) {
+  const home = typeof env.HOME === 'string' && env.HOME.startsWith('/') ? env.HOME : '/';
+  return {
+    command: '/usr/bin/env',
+    args: ['bash', '-c', RESTART_SCRIPT, 'browse-bridge-restart', installedPath],
+    options: { detached: true, stdio: 'ignore', cwd: home, env: restartEnv(env) },
+  };
 }
 
 /**
@@ -107,9 +173,10 @@ export class PackagedUpdates {
   constructor({
     updater, logger, env = process.env, intervalMs = UPDATE_CHECK_INTERVAL_MS,
     timers = { setInterval, clearInterval }, now = () => new Date(),
-    onChange = () => {}, onDownloaded = () => {}, onPathChanged = () => {},
+    onChange = () => {}, onDownloaded = () => {}, onPathChanged = () => {}, spawn = nodeSpawn,
   }) {
     this.updater = updater;
+    this.spawn = spawn;
     this.logger = logger;
     this.env = env;
     this.intervalMs = intervalMs;
@@ -266,12 +333,19 @@ export class PackagedUpdates {
    * The restart is never Electron's app.relaunch (BBR-105). The process its
    * relauncher starts runs with no_new_privs, so the AppImage runtime's setuid
    * fusermount3 cannot mount the new file and it exits at once: the update
-   * installed and nothing came back. Instead electron-updater's
-   * install(isSilent, isForceRunAfter = true) runs here, in the main process
-   * (no_new_privs off): it moves the download into place and spawns the
-   * DESTINATION detached, so a renamed install (BBR-83: a file name carrying a
-   * version is replaced by the new name, appimage-filename-updated) starts
-   * under its new name by construction.
+   * installed and nothing came back. So the restart is spawned here, in the
+   * main process (no_new_privs off).
+   *
+   * Nor is it electron-updater's install(true, true) spawn (BBR-107): that
+   * child inherits Chromium's open fds into the old mount and the old mount's
+   * environment, so the old FUSE runtime and the deleted old image lived until
+   * the restarted app quit. Instead install(isSilent, isForceRunAfter = false)
+   * moves the download into place (and runs it once with
+   * APPIMAGE_EXIT_AFTER_INSTALL, which starts nothing), exactly as a plain quit
+   * does, and then restartCommand starts the DESTINATION: the new name when
+   * electron-updater renamed it (BBR-83: appimage-filename-updated, emitted
+   * during the install), else the running path ($APPIMAGE), which it
+   * overwrote.
    *
    * electron-updater's own install-on-quit handler was registered at download
    * time, so it runs ahead of this one; left on, it would install with no
@@ -303,15 +377,32 @@ export class PackagedUpdates {
     } catch (err) {
       this.logger.warn(LOG_SOURCE, `could not release the single-instance lock: ${updateFailure(err)}`);
     }
-    let started = false;
+    let installed = false;
     try {
-      // isSilent, isForceRunAfter: electron-updater returns false (and emits 'error') rather than throw.
-      started = this.updater.install(true, true) === true;
+      // isSilent, no isForceRunAfter: electron-updater returns false (and emits 'error') rather than throw.
+      installed = this.updater.install(true, false) === true;
     } catch (err) {
       this.#failed(err);
     }
-    if (started) this.logger.info(LOG_SOURCE, `browse-bridge ${version} installed; starting ${this.installedPath ?? 'it at the same path'}`);
-    else this.logger.error(LOG_SOURCE, `browse-bridge ${version} was not installed, and nothing restarts: start browse-bridge again by hand`);
+    if (!installed) {
+      this.logger.error(LOG_SOURCE, `browse-bridge ${version} was not installed, and nothing restarts: start browse-bridge again by hand`);
+      return;
+    }
+    // appimage-filename-updated fired during install() when the file was renamed; otherwise it overwrote $APPIMAGE.
+    const target = this.installedPath ?? this.env.APPIMAGE;
+    if (!target) {
+      this.logger.error(LOG_SOURCE, `browse-bridge ${version} was installed, but $APPIMAGE is not set, so nothing restarts: start browse-bridge again by hand`);
+      return;
+    }
+    try {
+      const { command, args, options } = restartCommand(target, this.env);
+      const child = this.spawn(command, args, options);
+      child?.on?.('error', (err) => this.logger.error(LOG_SOURCE, `could not start ${target}: ${updateFailure(err)}`));
+      child?.unref?.();
+      this.logger.info(LOG_SOURCE, `browse-bridge ${version} installed; starting ${target}`);
+    } catch (err) {
+      this.logger.error(LOG_SOURCE, `browse-bridge ${version} was installed, but ${target} could not be started (${updateFailure(err)}): start browse-bridge again by hand`);
+    }
   }
 
   /** What updateSummary (core/updater.js) reads. */

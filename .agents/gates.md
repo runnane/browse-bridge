@@ -319,7 +319,7 @@ cannot mount the new AppImage, so Update and Restart installed the update but
 nothing came back. With `APPIMAGE_EXTRACT_AND_RUN=1` in the app's
 environment, the app did come back; that run was the positive control.
 
-**Since BBR-105** the restart is electron-updater's `install(true, true)`,
+**From BBR-105 to BBR-107** the restart was electron-updater's `install(true, true)`,
 spawned from the Electron main (`NoNewPrivs: 0`). `app.log` shows
 `Install: isSilent: true, isForceRunAfter: true`, then
 `Executing: <installed path>`, then `started <N+1>`. Measured on 2026-11-28
@@ -327,8 +327,38 @@ for a version-less name and a renamed `browse-bridge-0.1.0.AppImage`: each
 came back with a new pid and a new KWin window, the renamed one as
 `browse-bridge-x86_64.AppImage`. The same run with N built from the pre-fix
 tree installed the update and brought nothing back: the negative control.
-The restarted instance still holds the old image's files open, so the old
-runtime and the deleted file stay alive until it quits (BBR-107).
+That restart's child inherited Chromium's fds into the old mount and the old
+mount's environment, so the old runtime and the deleted file stayed alive
+until the restarted app quit (BBR-107).
+
+**Since BBR-107** the click installs with `install(true, false)` (the same
+install a plain quit makes; `app.log`: `Install: isSilent: true,
+isForceRunAfter: false`) and then `restartCommand` (`src/core/appupdate.js`)
+starts the installed file through a detached `bash -c` that closes every fd
+above 2 and execs it with the old mount's variables and path entries removed
+(`app.log`: `installed; starting <path>`, with no `Executing:` line).
+How to check it after a restart:
+- Record the old Electron main, the old runtime and the old mount
+  (`/tmp/.mount_*` from the main's exe) before the click.
+- Poll, with a deadline: the old runtime pid gone, and no process of yours
+  naming the old mount in `/proc/*/fd`, `/proc/*/maps` or `/proc/*/cwd`.
+- `/proc/<new runtime>/environ` names no `/tmp/.mount_` at all. Read the
+  runtime's, not the new Electron main's, which correctly names its own mount.
+- Measured 2026-11-28 in the virtual Plasma session, for a version-less name
+  and a renamed `browse-bridge-0.1.0.AppImage`: the old runtime had exited and
+  nothing held the old mount on the first poll, under 4 s after the click;
+  the mount was gone, and the new
+  runtime's environment named no mount. The same check on N built from the
+  BBR-105 tree found the new main and runtime holding `app.asar`, the `.pak`
+  files, `icudtl.dat`, `v8_context_snapshot.bin` and `locales/nb.pak` after
+  40 s, the old runtime alive on its deleted file, and five old-mount
+  variables in the new runtime's environment.
+- `test/appupdate.test.js` runs the real launcher under a parent that holds
+  two-digit, non-close-on-exec fds. It must be bash, not `/bin/sh`.
+  Measured 2026-11-28 in a throwaway `debian:stable-slim` container: dash
+  reads `exec 23>&-` as running a command named `23` (`exec: 23: not
+  found`, and the shell exits), while bash closes the fd. Chromium's fds
+  are all above 9, so under dash the launcher would start nothing.
 
 **The window's renderer did not load on that day's main** (BBR-106), so the
 About button never rendered. The run called the same IPC as its click
