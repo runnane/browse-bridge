@@ -170,9 +170,15 @@ signal that pid. Never kill by name. A leaked ssh ControlMaster shows up as
   shares `src/ui/viewmodel.js` with the tests. If the module fails to load,
   nothing renders and `errors` may still be empty. Check that `text` shows
   host data, not just that `errors` is `[]`. Measured 2026-11-18 (BBR-15): a
-  load-time error in `renderer.js` makes the smoke hook **hang**. It never
-  writes `<prefix>.json`. So run the render under `timeout 90`, and treat a
-  timeout (exit 124) or a missing JSON as red.
+  load-time error in `renderer.js` used to make the smoke hook **hang** with
+  no `<prefix>.json`. Since BBR-108 (`src/core/smoke.js`) it always ends: a
+  failed page script, or no end within 60 s, writes `<prefix>.json` with an
+  `error` field (the stage that failed, plus the console `errors` collected so
+  far) and **exits 1**; a clean run exits 0 and has no `error`. The final
+  `quit()` is bounded (10 s) and the smoke exits explicitly if it throws or
+  hangs (under `BB_FORBID_SSH` the ssh master close is refused). Still run the
+  render under `timeout 90`, and treat a non-zero exit, an `error` in the JSON
+  or a missing JSON as red. Run the clean render without `BB_FORBID_SSH`.
 - **Where the render can run.** In a worktree-isolated agent session, Claude
   Code's isolation guard refuses the command because it "sets
   XDG_CONFIG_HOME". Run it from a session that is not worktree-isolated, e.g.
