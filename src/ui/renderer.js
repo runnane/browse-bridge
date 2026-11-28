@@ -5,7 +5,7 @@ import {
   transportText, withHostSnapshot, TEST_LABEL, aliasOptions, aliasWarning, parseTestForm, problemBar, testResultView, updateView,
   browseView, browsersView, unpairText, BROWSERS_NOTE,
 } from './viewmodel.js';
-import { splitStoreLinks } from '../core/about.js';
+import { splitStoreLinks } from '../core/storelinks.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = ['status', 'traffic', 'log', 'settings'];
