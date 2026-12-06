@@ -21,6 +21,9 @@ export function checkPortFree(port, { owner = portOwner } = {}) {
   });
 }
 
+/** How long a restart waits for the ssh it signalled to exit and free the port before checking again. */
+export const DYING_WAIT_MS = 3000;
+
 let pdeathsigCache;
 /**
  * Can `setpriv --pdeathsig` run here (util-linux)? Measured once by running it, not by
@@ -92,6 +95,8 @@ export class TunnelSupervisor extends EventEmitter {
     this.attempt = 0;
     /** True while a port check is in flight, so start() does not begin a second attempt. */
     this.checking = false;
+    /** The ssh killChild() signalled, until it exits. */
+    this.dying = null;
     this.child = null;
     this.state = 'stopped';
     this.detail = '';
@@ -173,8 +178,30 @@ export class TunnelSupervisor extends EventEmitter {
     this.child = null;
     child.removeAllListeners('exit');
     if (child.recorded) child.once('exit', () => forgetChild(this.pidDir, child.pid));
+    // Until it has exited, the ssh we signalled may still hold the port: a restart waits for it (afterCheck).
+    this.dying = child;
+    child.once('exit', () => { if (this.dying === child) this.dying = null; });
     // Signal only the process we spawned, by its own handle.
     child.kill('SIGTERM');
+  }
+
+  /**
+   * The port is held while our own just-signalled ssh is still exiting (a restart, kick or
+   * retarget): wait for it to go, at most `DYING_WAIT_MS`, and check again. Not a failure.
+   */
+  waitForDying(attempt) {
+    const dying = this.dying;
+    this.dying = null;
+    this.checking = true;
+    let timer = null;
+    const again = () => {
+      clearTimeout(timer);
+      dying.off('exit', again);
+      if (attempt !== this.attempt || !this.wanted) return;
+      this.spawnOnce();
+    };
+    dying.once('exit', again);
+    timer = setTimeout(again, DYING_WAIT_MS);
   }
 
   spawnOnce() {
@@ -191,14 +218,18 @@ export class TunnelSupervisor extends EventEmitter {
       held.then((h) => h, () => null).then((h) => {
         if (attempt !== this.attempt || !this.wanted) return; // stopped or restarted meanwhile
         this.checking = false;
-        this.afterCheck(h);
+        this.afterCheck(h, attempt);
       });
       return;
     }
-    this.afterCheck(held);
+    this.afterCheck(held, attempt);
   }
 
-  afterCheck(held) {
+  afterCheck(held, attempt) {
+    if (held && this.dying) {
+      this.waitForDying(attempt);
+      return;
+    }
     if (held) {
       this.portInUse(held);
       return;

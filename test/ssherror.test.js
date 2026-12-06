@@ -33,13 +33,15 @@ const TABLE = [
   ['timed out', 'ssh: connect to host x port 22: Connection timed out\n', 'timeout', 'No answer from x on port 22'],
   ['no route', 'ssh: connect to host 192.168.9.9 port 2222: No route to host\n', 'noRoute', 'No network route to 192.168.9.9'],
   ['network unreachable', 'ssh: connect to host 2001:db8::1 port 22: Network is unreachable\n', 'noRoute', 'No network route to 2001:db8::1'],
+  // BBR-109: the bind line and "Could not request local forwarding" are the ones quoted from the 2026-12-06
+  // incident; the middle line (OpenSSH's channel_setup_fwd_listener_tcpip message) was not captured there.
   [
     'local forward port taken (BBR-109)',
     'bind [127.0.0.1]:19989: Address already in use\nchannel_setup_fwd_listener_tcpip: cannot listen to port: 19989\nCould not request local forwarding.\n',
     'port-in-use',
     "The tunnel's local port 127.0.0.1:19989 is already in use by another process",
   ],
-  ['local forwarding refused, bind line missing', 'Error: Could not request local forwarding.\n', 'port-in-use', 'another process is probably using it'],
+  ['local forwarding refused, bind line missing', 'Could not request local forwarding.\n', 'port-in-use', 'another process is probably using it'],
   ['warning line first', "Warning: Permanently added '[127.0.0.1]:39924' (ED25519) to the list of known hosts.\r\njon@127.0.0.1: Permission denied (publickey).\r\n", 'auth', 'No usable key'],
 ];
 

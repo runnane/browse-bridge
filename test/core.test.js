@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -427,6 +428,40 @@ test('tunnel: a foreign listener on innerPort is port-in-use naming its pid, nev
   for (let i = 0; i < 200 && children.length === 0; i++) await new Promise((r) => setImmediate(r));
   assert.equal(children.length, 1, 'spawns once the port is free');
   assert.ok(children[0].args.includes(`127.0.0.1:${port}:127.0.0.1:${sup.remotePort}`));
+});
+
+test('tunnel: a kick waits for its own signalled ssh to let go of the port; that is not port-in-use (BBR-109)', { timeout: 20_000 }, async (t) => {
+  // Real children stand in for ssh: each listens on innerPort and, like ssh, takes a moment to exit on SIGTERM.
+  const probe = net.createServer();
+  await new Promise((r) => probe.listen({ host: '127.0.0.1', port: 0 }, r));
+  const port = probe.address().port;
+  await new Promise((r) => probe.close(r));
+  const script = `const s = require('net').createServer().listen({ host: '127.0.0.1', port: ${port} });
+process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300));
+setTimeout(() => process.exit(4), 30000);`;
+  const children = [];
+  const spawnImpl = (_cmd, _args, opts) => {
+    const c = spawn(process.execPath, ['-e', script], opts);
+    children.push(c);
+    return c;
+  };
+  t.after(() => { for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL'); });
+  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: port }), { spawnImpl, pdeathsig: false });
+  t.after(() => sup.stop());
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  sup.start();
+  for (let i = 0; i < 200 && sup.state !== 'up'; i++) await sleep(25);
+  assert.equal(sup.state, 'up', 'the first child is up');
+
+  const seen = [];
+  sup.on('state', (s) => seen.push(s.state));
+  assert.equal(sup.kick(), true);
+  for (let i = 0; i < 400 && !(children.length === 2 && sup.state === 'up'); i++) await sleep(25);
+  assert.ok(!seen.includes('retrying'), `the old ssh still holding the port for a moment is not a failure: ${seen.join(', ')}`);
+  assert.equal(sup.problem, null);
+  assert.equal(sup.failures, 0);
+  assert.equal(children.length, 2, 'the new ssh starts once the old one has gone');
+  assert.equal(sup.state, 'up');
 });
 
 test('tunnel: a stop or a second start during the port check spawns nothing extra (BBR-109)', async () => {

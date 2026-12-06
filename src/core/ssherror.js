@@ -67,7 +67,7 @@ const RULES = [
   },
   {
     kind: 'port-in-use',
-    re: /^(?:Error: )?Could not request local forwarding\.$/,
+    re: /^Could not request local forwarding\.$/,
     text: () => 'ssh could not open the tunnel\'s local port: another process is probably using it, perhaps a tunnel left over from an earlier run. Stop that process; the tunnel retries on its own.',
   },
 ];

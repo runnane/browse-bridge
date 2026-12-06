@@ -147,7 +147,10 @@ which `main.js` reaps at startup. Tests reach the fallback only with an
 injected fake `/proc` and a temp dir, never the real `XDG_RUNTIME_DIR`.
 Tunnel tests that fake the spawner must also inject `checkPort: () => null`.
 The real pre-spawn port check is asynchronous, a test bind, so without it
-`start()` would not spawn synchronously.
+`start()` would not spawn synchronously. Because those fakes always answer
+"free", they cannot reach the restart race: the ssh a restart has just
+signalled may still hold the port. One test in `test/core.test.js` covers it
+with real node children that take 300 ms to exit on SIGTERM.
 
 If a test trips it, stub the transport (see how `test/hosts.test.js` stubs
 `pollNow`); do not exempt the test. A bare `node --test file` run does not set
