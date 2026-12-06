@@ -45,8 +45,18 @@ export function isLoopbackDestination(dest) {
 export function assertSshAllowed(cmd, args, penv = process.env) {
   if (penv.BB_FORBID_SSH !== '1') return;
   const name = String(cmd).split('/').pop();
-  if (name !== 'ssh' && name !== 'scp' && name !== 'sftp') return;
   const list = (args ?? []).map(String);
+  const isSsh = (n) => ['ssh', 'scp', 'sftp'].includes(String(n).split('/').pop());
+  if (name === 'setpriv') {
+    // The tunnel runs as `setpriv --pdeathsig TERM -- ssh …` (BBR-109): check the wrapped ssh, so the
+    // wrapper is never a way past the guard. Only `-- ssh` is read as the wrapped command; any other
+    // placement of an ssh in the argv (no "--" before it: ssh's own "--" must not be mistaken for
+    // setpriv's) is refused as an unknown destination.
+    const at = list.findIndex(isSsh);
+    if (at < 0) return;
+    return assertSshAllowed(list[at], list[at - 1] === '--' ? list.slice(at + 1) : [], penv);
+  }
+  if (!isSsh(name)) return;
   const sep = list.indexOf('--');
   const dest = sep >= 0 ? list[sep + 1] : undefined;
   if (dest !== undefined && isLoopbackDestination(dest)) return;

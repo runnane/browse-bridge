@@ -51,7 +51,7 @@ export function computeOverall({ configured, wanted, tunnel, status, warnings, f
  */
 export class Controller extends EventEmitter {
   constructor({
-    config, logger, controlDir = null, localEnv = process.env, spawnImpl,
+    config, logger, controlDir = null, localEnv = process.env, spawnImpl, tunnelOptions = {},
     reconnectTimeoutMs = RECONNECT_TIMEOUT_MS, reconnectIntervalMs = RECONNECT_INTERVAL_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   } = {}) {
     super();
@@ -70,6 +70,8 @@ export class Controller extends EventEmitter {
     this.controlDir = controlDir;
     this.localEnv = localEnv;
     this.spawnImpl = spawnImpl;
+    /** Extra TunnelSupervisor options (BBR-109): checkPort, pdeathsig, pidDir. */
+    this.tunnelOptions = tunnelOptions;
     this.wanted = false;
     this.tunnelState = { state: 'stopped', detail: '' };
     this.status = null;
@@ -161,7 +163,7 @@ export class Controller extends EventEmitter {
     if (this.cfg.transport === 'local') {
       this.tunnelState = { state: 'up', detail: `direct to 127.0.0.1:${target}` };
     } else {
-      this.tunnel = new TunnelSupervisor(this.cfg, this.spawnImpl ? { spawnImpl: this.spawnImpl } : {});
+      this.tunnel = new TunnelSupervisor(this.cfg, { ...this.tunnelOptions, ...(this.spawnImpl ? { spawnImpl: this.spawnImpl } : {}) });
       this.tunnel.on('state', (s) => {
         this.tunnelState = s;
         this.changed();

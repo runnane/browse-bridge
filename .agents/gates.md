@@ -106,6 +106,7 @@ name. Re-measure when the pin moves past 0.1.5.
 | `test/ssh.test.js` | an unprivileged `sshd` + a relay, throwaway keys/`HOME` | sshd 39922, relay 39978, proxy 127.0.0.3:39978, forward 39981 | the pid of the `sshd -D` it spawned (`startTestSshd`) and the relay's port owner |
 | `test/sshtest-sshd.test.js` | an unprivileged `sshd`, throwaway keys/known_hosts/`HOME`, a stub `browse` script; needs no `BROWSE_BIN`, so it runs whenever `/usr/sbin/sshd` exists | sshd 39924 | the pid of the `sshd -D` it spawned (`startTestSshd`); a failed start is stopped too, never left on the port (BBR-93) |
 | `test/setup-script.test.js` | `SETUP_SCRIPT` under `sh -s` (dash) and `bash -s` in a throwaway `HOME`, against a fake `curl` serving a locally made tarball; PATH is an allow-list of symlinked host tools plus fakes, never `/usr/bin`, so the real curl and npm cannot run | none | nothing to stop (the fake browse only prints); its `bb-setup-*` / `bb-piece-*` temp dirs are removed after each test (BBR-61) |
+| `test/procs.test.js` | a node parent running a `TunnelSupervisor`, with a stub `sh` "ssh" that execs `sleep 47` (BBR-109) | ephemeral (listen on 0) | SIGKILL of the parent it spawned; the stub dies by pdeathsig, else `t.after` signals its pid while `/proc/<pid>/cmdline` is still `sleep 47`, and it ends on its own in 47 s |
 
 `node --test` runs files **in parallel**, so the two files' ports must never
 overlap. That happened once and made both tests fail on each other's relay.
@@ -130,6 +131,23 @@ after `--`, is not loopback (`127.x.y.z`, `localhost`, `::1`). It covers `run()`
 (so every transport call) and the tunnel's default spawner. The two private-sshd
 tests pass because they connect to 127.0.0.1, not because they are listed. Unset,
 nothing changes (`test/sshguard.test.js` pins both directions).
+
+Since BBR-109 the tunnel runs as `setpriv --pdeathsig TERM -- ssh …` wherever
+`setpriv --pdeathsig` works, so the kernel stops ssh when the app dies. The
+guard unwraps `setpriv`: it checks the ssh that follows `--`, and refuses any
+other ssh in a setpriv argv as an unknown destination. A wrapper must never be
+a way past it.
+
+`test/procs.test.js` SIGKILLs a parent process (`test/support/tunnel-parent.js`)
+running a real `TunnelSupervisor` whose `sshBin` is a stub `sh` script that
+execs `sleep 47`, and checks that the stub exits. No real ssh runs. Where
+`setpriv --pdeathsig` is missing the test reports a skip. Those hosts get the
+pid-record fallback instead: `$XDG_RUNTIME_DIR/browse-bridge/tunnel-<pid>.json`,
+which `main.js` reaps at startup. Tests reach the fallback only with an
+injected fake `/proc` and a temp dir, never the real `XDG_RUNTIME_DIR`.
+Tunnel tests that fake the spawner must also inject `checkPort: () => null`.
+The real pre-spawn port check is asynchronous, a test bind, so without it
+`start()` would not spawn synchronously.
 
 If a test trips it, stub the transport (see how `test/hosts.test.js` stubs
 `pollNow`); do not exempt the test. A bare `node --test file` run does not set

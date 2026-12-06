@@ -248,7 +248,8 @@ function fakeSpawner() {
     children.push(child);
     return child;
   };
-  return { children, spawnImpl };
+  // The tunnel's port check answers "free" at once (BBR-109), so the spawn stays synchronous here.
+  return { children, spawnImpl, tunnelOptions: { checkPort: () => null, pdeathsig: false } };
 }
 
 test('hosts: one host\'s tunnel failing leaves the other host\'s bridge untouched', async (t) => {
@@ -256,8 +257,8 @@ test('hosts: one host\'s tunnel failing leaves the other host\'s bridge untouche
   // retry backoff advances only on tick. The ssh tunnel itself is the fake spawner's.
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const p = await freePorts(6);
-  const { children, spawnImpl } = fakeSpawner();
-  const mgr = new HostManager({ logger: new Logger(), localEnv: { PATH: '/usr/bin:/bin', HOME: tmpdir() }, spawnImpl });
+  const { children, spawnImpl, tunnelOptions } = fakeSpawner();
+  const mgr = new HostManager({ logger: new Logger(), localEnv: { PATH: '/usr/bin:/bin', HOME: tmpdir() }, spawnImpl, tunnelOptions });
   t.after(() => mgr.stopAll());
   const sshHost = { id: 'a', host: 'dev004', localAddress: '127.0.0.4', innerPort: p[1], remotePort: p[2], autoConnect: true };
   await mgr.apply({ pollSeconds: 60, hosts: [sshHost, localHost('b', p.slice(3, 6))] });
@@ -302,10 +303,10 @@ test('hosts: one host\'s tunnel failing leaves the other host\'s bridge untouche
 test('hosts: kick reconnects every wanted host at once, leaves a stopped one alone, and debounces (BBR-38)', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const p = await freePorts(6);
-  const { children, spawnImpl } = fakeSpawner();
+  const { children, spawnImpl, tunnelOptions } = fakeSpawner();
   let clock = 1_000_000;
   const logger = new Logger();
-  const mgr = new HostManager({ logger, localEnv: { PATH: '/usr/bin:/bin', HOME: tmpdir() }, spawnImpl, now: () => clock });
+  const mgr = new HostManager({ logger, localEnv: { PATH: '/usr/bin:/bin', HOME: tmpdir() }, spawnImpl, tunnelOptions, now: () => clock });
   t.after(() => mgr.stopAll());
   const ssh = (id, addr, [inner, remote]) => ({ id, host: `dev-${id}`, localAddress: addr, innerPort: inner, remotePort: remote, autoConnect: true });
   await mgr.apply({

@@ -77,7 +77,7 @@ export const KICK_DEBOUNCE_MS = 5000;
  * `id` naming the host.
  */
 export class HostManager extends EventEmitter {
-  constructor({ logger, controlDir = null, localEnv = process.env, spawnImpl, createController, now = Date.now } = {}) {
+  constructor({ logger, controlDir = null, localEnv = process.env, spawnImpl, tunnelOptions = {}, createController, now = Date.now } = {}) {
     super();
     this.now = now;
     /** When the last kick acted (ms, from `now`), or null. */
@@ -86,6 +86,7 @@ export class HostManager extends EventEmitter {
     this.controlDir = controlDir;
     this.localEnv = localEnv;
     this.spawnImpl = spawnImpl;
+    this.tunnelOptions = tunnelOptions;
     this.createController = createController ?? ((opts) => new Controller(opts));
     /** id → { ctl, key } where key is the effective config the controller was built from. */
     this.entries = new Map();
@@ -162,6 +163,7 @@ export class HostManager extends EventEmitter {
         controlDir: this.controlDir,
         localEnv: this.localEnv,
         spawnImpl: this.spawnImpl,
+        tunnelOptions: this.tunnelOptions,
       });
       ctl.on('change', (snap) => this.emit('change', snap));
       this.entries.set(id, { ctl, key: restartKey(cfg) });
