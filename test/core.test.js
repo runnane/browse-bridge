@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { normalizeConfig, saveConfig, loadConfig, DEFAULTS } from '../src/core/config.js';
@@ -10,7 +11,7 @@ import { Logger, redact } from '../src/core/log.js';
 import { timed, createLagMonitor } from '../src/core/stall.js';
 import { shQuote, shQuotePath, controlPath, createTransport, sshBrowseArgs, sshScriptArgs } from '../src/core/exec.js';
 import { createCountingProxy, probePort, rewriteHostValue, rewriteRequestHead } from '../src/core/proxy.js';
-import { TunnelSupervisor, backoffMs, tunnelArgs } from '../src/core/tunnel.js';
+import { TunnelSupervisor, backoffMs, checkPortFree, tunnelArgs } from '../src/core/tunnel.js';
 import { mergeBrowsers, parsePairList, parsePairOutput, parseSetupOutput, summarizeStatus, verifySetup, endpointPort } from '../src/core/browse.js';
 import { computeOverall, Controller } from '../src/core/controller.js';
 
@@ -290,14 +291,15 @@ function fakeSpawner() {
     children.push(child);
     return child;
   };
-  return { children, spawnImpl };
+  // checkPort answers "free" at once, so these tests keep their synchronous spawn; pdeathsig is fixed off.
+  return { children, spawnImpl, checkPort: () => null, pdeathsig: false };
 }
 
 test('tunnel: ssh exit → retrying with the reason, then respawns; stop kills only its own child', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { children, spawnImpl } = fakeSpawner();
+  const { children, ...opts } = fakeSpawner();
   const cfg = normalizeConfig({ host: 'dev004', innerPort: 1 });
-  const sup = new TunnelSupervisor(cfg, { spawnImpl });
+  const sup = new TunnelSupervisor(cfg, opts);
   const states = [];
   sup.on('state', (s) => states.push(s.state));
   sup.start();
@@ -326,8 +328,8 @@ test('tunnel: ssh exit → retrying with the reason, then respawns; stop kills o
 
 test('tunnel: kick on a forward retrying with a 30 s backoff spawns ssh now and resets the backoff (BBR-38)', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { children, spawnImpl } = fakeSpawner();
-  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), { spawnImpl });
+  const { children, ...opts } = fakeSpawner();
+  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), opts);
   // Stop even when an assertion fails: a live fake child keeps confirmUp probing for ever.
   t.after(() => sup.stop());
   sup.start();
@@ -355,8 +357,8 @@ test('tunnel: kick on a forward retrying with a 30 s backoff spawns ssh now and 
 
 test('tunnel: kick on a stopped forward spawns nothing', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { children, spawnImpl } = fakeSpawner();
-  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), { spawnImpl });
+  const { children, ...opts } = fakeSpawner();
+  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), opts);
   assert.equal(sup.kick(), false, 'never started');
   sup.start();
   sup.stop();
@@ -367,14 +369,170 @@ test('tunnel: kick on a stopped forward spawns nothing', (t) => {
 });
 
 test('tunnel: retarget restarts the forward on the new remote port', () => {
-  const { children, spawnImpl } = fakeSpawner();
-  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), { spawnImpl });
+  const { children, ...opts } = fakeSpawner();
+  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), opts);
   sup.start();
   sup.retarget(19991);
   assert.equal(children.length, 2);
   assert.equal(children[0].killedWith, 'SIGTERM');
   assert.ok(children[1].args.includes('127.0.0.1:1:127.0.0.1:19991'));
   sup.stop();
+});
+
+/** The next state the supervisor reports other than "starting". */
+const settled = (sup) => new Promise((resolve) => {
+  const on = (s) => {
+    if (s.state === 'starting') return;
+    sup.off('state', on);
+    resolve(s);
+  };
+  sup.on('state', on);
+});
+
+test('tunnel: a foreign listener on innerPort is port-in-use naming its pid, never "up", and the retry delay grows (BBR-109)', { timeout: 20_000 }, async (t) => {
+  // The orphan of 2026-12-06: something else listens on the forward's port. Before BBR-109 the
+  // "up" probe reached it, reset the backoff, and ssh then died on its bind every second.
+  const foreign = net.createServer();
+  await new Promise((r) => foreign.listen({ host: '127.0.0.1', port: 0 }, r));
+  const port = foreign.address().port;
+  t.after(() => { if (foreign.listening) foreign.close(); });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { children, spawnImpl } = fakeSpawner();
+  // The real port check (a test bind and the /proc owner lookup); only ssh is faked.
+  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: port }), { spawnImpl, pdeathsig: false });
+  t.after(() => sup.stop());
+  const seen = [];
+  sup.on('state', (s) => seen.push(s.state));
+
+  let next = settled(sup);
+  sup.start();
+  let s = await next;
+  assert.equal(s.state, 'retrying', `a held port is a failure, not "${s.state}"`);
+  assert.equal(sup.problem?.kind, 'port-in-use');
+  assert.match(sup.problem.text, new RegExp(`127\\.0\\.0\\.1:${port} is already in use by pid ${process.pid} \\(`), 'names the pid holding it');
+  assert.match(sup.detail, /retry in 1s$/);
+  for (const [wait, nextWait] of [[1000, '2s'], [2000, '4s'], [4000, '8s']]) {
+    next = settled(sup);
+    t.mock.timers.tick(wait);
+    s = await next;
+    assert.equal(s.state, 'retrying');
+    assert.match(sup.detail, new RegExp(`retry in ${nextWait}$`), 'the backoff grows while the port stays held');
+  }
+  assert.equal(sup.failures, 4);
+  assert.equal(children.length, 0, 'ssh is never spawned onto a held port');
+  assert.ok(!seen.includes('up'), `never "up": ${seen.join(', ')}`);
+
+  // Once the port is free, the next retry spawns ssh.
+  await new Promise((r) => foreign.close(r));
+  t.mock.timers.tick(8000);
+  for (let i = 0; i < 200 && children.length === 0; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(children.length, 1, 'spawns once the port is free');
+  assert.ok(children[0].args.includes(`127.0.0.1:${port}:127.0.0.1:${sup.remotePort}`));
+});
+
+test('tunnel: a kick waits for its own signalled ssh to let go of the port; that is not port-in-use (BBR-109)', { timeout: 20_000 }, async (t) => {
+  // Real children stand in for ssh: each listens on innerPort and, like ssh, takes a moment to exit on SIGTERM.
+  const probe = net.createServer();
+  await new Promise((r) => probe.listen({ host: '127.0.0.1', port: 0 }, r));
+  const port = probe.address().port;
+  await new Promise((r) => probe.close(r));
+  const script = `const s = require('net').createServer().listen({ host: '127.0.0.1', port: ${port} });
+process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300));
+setTimeout(() => process.exit(4), 30000);`;
+  const children = [];
+  const spawnImpl = (_cmd, _args, opts) => {
+    const c = spawn(process.execPath, ['-e', script], opts);
+    children.push(c);
+    return c;
+  };
+  t.after(() => { for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL'); });
+  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: port }), { spawnImpl, pdeathsig: false });
+  t.after(() => sup.stop());
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  sup.start();
+  for (let i = 0; i < 200 && sup.state !== 'up'; i++) await sleep(25);
+  assert.equal(sup.state, 'up', 'the first child is up');
+
+  const seen = [];
+  sup.on('state', (s) => seen.push(s.state));
+  assert.equal(sup.kick(), true);
+  for (let i = 0; i < 400 && !(children.length === 2 && sup.state === 'up'); i++) await sleep(25);
+  assert.ok(!seen.includes('retrying'), `the old ssh still holding the port for a moment is not a failure: ${seen.join(', ')}`);
+  assert.equal(sup.problem, null);
+  assert.equal(sup.failures, 0);
+  assert.equal(children.length, 2, 'the new ssh starts once the old one has gone');
+  assert.equal(sup.state, 'up');
+});
+
+test('tunnel: a stop or a second start during the port check spawns nothing extra (BBR-109)', async () => {
+  const pending = [];
+  const checkPort = () => new Promise((r) => pending.push(r));
+  const { children, spawnImpl } = fakeSpawner();
+  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), { spawnImpl, checkPort, pdeathsig: false });
+  sup.start();
+  sup.start();
+  assert.equal(pending.length, 1, 'a second start while the check is in flight starts no second attempt');
+  pending[0](null);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(children.length, 1);
+  sup.restart();
+  assert.equal(pending.length, 2);
+  sup.stop();
+  pending[1](null);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(children.length, 1, 'a check that finishes after stop spawns nothing');
+  assert.equal(sup.state, 'stopped');
+});
+
+test('tunnel: only EADDRINUSE counts as held; a free port and a refused bind both go ahead (BBR-109)', async (t) => {
+  const srv = net.createServer();
+  await new Promise((r) => srv.listen({ host: '127.0.0.1', port: 0 }, r));
+  const port = srv.address().port;
+  const held = await checkPortFree(port, { owner: () => null });
+  assert.deepEqual(held, { pid: null, cmd: null }, 'held, even when the owner cannot be read');
+  await new Promise((r) => srv.close(r));
+  assert.equal(await checkPortFree(port), null, 'free once closed, and the probe let go of it');
+  assert.equal(await checkPortFree(port), null, 'and again: the check itself never keeps the port');
+  if (process.getuid?.() !== 0) assert.equal(await checkPortFree(1), null, 'EACCES on a privileged port is left for ssh to report');
+  else t.diagnostic('running as root: the privileged-port case does not apply');
+});
+
+test('tunnel: spawned under setpriv --pdeathsig TERM when available, the bare ssh otherwise (BBR-109)', () => {
+  for (const pdeathsig of [true, false]) {
+    const { children, spawnImpl } = fakeSpawner();
+    const cmds = [];
+    const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), {
+      spawnImpl: (cmd, args) => { cmds.push(cmd); return spawnImpl(cmd, args); }, checkPort: () => null, pdeathsig,
+    });
+    sup.start();
+    const args = tunnelArgs(sup.cfg, sup.remotePort);
+    if (pdeathsig) {
+      assert.deepEqual([cmds[0], children[0].args], ['setpriv', ['--pdeathsig', 'TERM', '--', 'ssh', ...args]]);
+    } else {
+      assert.deepEqual([cmds[0], children[0].args], ['ssh', args]);
+    }
+    sup.stop();
+    assert.equal(children[0].killedWith, 'SIGTERM', 'stop signals the spawned child itself');
+  }
+});
+
+test('tunnel: without pdeathsig each child is recorded under pidDir and forgotten when it exits (BBR-109)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bb-pids-'));
+  const { children, spawnImpl } = fakeSpawner();
+  const sup = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), { spawnImpl, checkPort: () => null, pdeathsig: false, pidDir: dir });
+  sup.start();
+  const file = join(dir, `tunnel-${children[0].pid}.json`);
+  const rec = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(rec, { pid: children[0].pid, ownerPid: process.pid, argv: ['ssh', ...children[0].args] });
+  sup.stop();
+  assert.equal(existsSync(file), true, 'kept until the child has actually exited');
+  children[0].emit('exit', null, 'SIGTERM');
+  assert.equal(existsSync(file), false);
+  // With pdeathsig nothing is recorded: the kernel ties ssh to the app.
+  const sup2 = new TunnelSupervisor(normalizeConfig({ host: 'dev004', innerPort: 1 }), { spawnImpl, checkPort: () => null, pdeathsig: true, pidDir: dir });
+  sup2.start();
+  assert.deepEqual(readdirSync(dir), []);
+  sup2.stop();
 });
 
 // Fixtures below are real browse 0.1.3 output, captured 2026-11-17.

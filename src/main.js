@@ -10,6 +10,7 @@ import { chooseControlDir } from './core/controldir.js';
 import { timed, createLagMonitor } from './core/stall.js';
 import { runSmoke } from './core/smoke.js';
 import { HOST_ACTIONS, HostManager, runHostAction } from './core/hosts.js';
+import { reapStaleTunnels, tunnelPidDir } from './core/procs.js';
 import { autostartArgv, isAppMenuEnabled, isAutostartEnabled, launcherArgv, offersAppMenu, setAppMenu, setAutostart, startsHidden } from './core/autostart.js';
 import { HostNotifier, TrayRenderer, coalesce, trayView } from './core/tray.js';
 import { readVersion } from './core/version.js';
@@ -108,7 +109,11 @@ async function start() {
   appVersion = await readVersion(appDir, { packaged: app.isPackaged, version: app.getVersion() });
   lagMonitor = createLagMonitor(logger);
   lagMonitor.start();
-  hosts = new HostManager({ logger, controlDir: p.control });
+  // BBR-109: where setpriv cannot tie a tunnel's ssh to this process, each child is recorded here,
+  // and anything a crashed earlier run left behind is stopped (by recorded pid and argv) before any tunnel starts.
+  const pidDir = tunnelPidDir(process.env);
+  if (pidDir) reapStaleTunnels(pidDir, { log: (m) => logger.warn('tunnel', m) });
+  hosts = new HostManager({ logger, controlDir: p.control, tunnelOptions: { pidDir } });
   // Test hook: render light or dark without a desktop theme.
   if (process.env.BB_THEME === 'dark' || process.env.BB_THEME === 'light') nativeTheme.themeSource = process.env.BB_THEME;
 

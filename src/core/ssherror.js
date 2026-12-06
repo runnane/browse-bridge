@@ -13,7 +13,7 @@
 import { SSH_OPTIONS_LABEL } from './labels.js';
 
 /** The kinds a failure is classified into; `unknown` carries the raw last line. */
-export const SSH_ERROR_KINDS = Object.freeze(['auth', 'hostKeyUnknown', 'hostKeyChanged', 'resolve', 'refused', 'timeout', 'noRoute', 'unknown']);
+export const SSH_ERROR_KINDS = Object.freeze(['auth', 'hostKeyUnknown', 'hostKeyChanged', 'resolve', 'refused', 'timeout', 'noRoute', 'port-in-use', 'unknown']);
 
 const RULES = [
   {
@@ -54,6 +54,21 @@ const RULES = [
     kind: 'noRoute',
     re: /^ssh: connect to host (\S+) port (\d+): (No route to host|Network is unreachable)$/,
     text: (m) => `No network route to ${m[1]}: check the network or VPN connection.`,
+  },
+  {
+    // A local forward whose port is taken (BBR-109), with ExitOnForwardFailure=yes:
+    //   bind [127.0.0.1]:19989: Address already in use
+    //   channel_setup_fwd_listener_tcpip: cannot listen to port: 19989
+    //   Could not request local forwarding.
+    // The same kind as the tunnel's own pre-spawn check. Checked line by line in rule order, so the bind line (which names the port) wins.
+    kind: 'port-in-use',
+    re: /^bind \[?([^\]]*)\]?:(\d+): Address already in use$/,
+    text: (m) => `The tunnel's local port ${m[1]}:${m[2]} is already in use by another process, perhaps a tunnel left over from an earlier run. Stop that process; the tunnel retries on its own.`,
+  },
+  {
+    kind: 'port-in-use',
+    re: /^Could not request local forwarding\.$/,
+    text: () => 'ssh could not open the tunnel\'s local port: another process is probably using it, perhaps a tunnel left over from an earlier run. Stop that process; the tunnel retries on its own.',
   },
 ];
 

@@ -80,6 +80,23 @@ test('guard on: the tunnel default spawner is guarded too', () => {
   });
 });
 
+test('guard on: ssh wrapped in setpriv (the tunnel since BBR-109) is checked, not waved through', () => {
+  const wrap = (cmd, args) => ['--pdeathsig', 'TERM', '--', cmd, ...args];
+  withGuard('1', () => {
+    for (const setpriv of ['setpriv', '/usr/bin/setpriv']) {
+      assert.throws(() => assertSshAllowed(setpriv, wrap('ssh', SSH_REMOTE)), /refusing to run ssh to "build\.example\.invalid"/);
+      assert.throws(() => assertSshAllowed(setpriv, wrap('/usr/bin/scp', SSH_REMOTE)), /refusing to run scp/);
+      assert.throws(() => guardedSpawn(setpriv, wrap('ssh', SSH_REMOTE), {}), /BB_FORBID_SSH/);
+      assert.doesNotThrow(() => assertSshAllowed(setpriv, wrap('ssh', SSH_LOOPBACK)), 'a wrapped loopback ssh is allowed, as a bare one is');
+      // Without its "--", a wrapped ssh fails closed rather than being read as setpriv's own options.
+      assert.throws(() => assertSshAllowed(setpriv, ['--pdeathsig', 'TERM', 'ssh', ...SSH_REMOTE]), /unknown destination/);
+      assert.throws(() => assertSshAllowed(setpriv, ['--pdeathsig', 'TERM', 'ssh', ...SSH_LOOPBACK]), /unknown destination/);
+      assert.doesNotThrow(() => assertSshAllowed(setpriv, wrap('sleep', ['5'])), 'a wrapped non-ssh command is untouched');
+      assert.doesNotThrow(() => assertSshAllowed(setpriv, ['--dump']));
+    }
+  });
+});
+
 test('guard on: a non-ssh command is untouched', async () => {
   await withGuard('1', async () => {
     const res = await run(process.execPath, ['-e', 'process.stdout.write("hi")']);
