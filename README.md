@@ -129,6 +129,25 @@ the link (which browse itself does not encrypt) rides inside SSH.
   version, the licence and a link to this repository, which opens in your
   default browser.
 
+## Which setup do I need
+
+There are three pieces: **browse** (the relay and the MCP server your agent
+runs), the **OpenCode Browse** browser extension, and — only when the agent
+and the browser are on different machines — **browse-bridge**.
+
+| your agent runs… | you need | follow |
+| --- | --- | --- |
+| on another machine you reach by ssh (a dev box, a VM, a server) | browse on that machine, the extension in your browser, and browse-bridge on the machine with the browser | [Install](#install-on-the-machine-with-the-browser), then [First run](#first-run) |
+| on the same machine as the browser | browse and the extension; **not** browse-bridge | [Local setup](#local-setup-agent-and-browser-on-one-machine) |
+
+The rule: **if the agent can reach `127.0.0.1:19988` on the machine with the
+browser, you do not need browse-bridge.** It exists to carry that one loopback
+port over ssh, keep the tunnel up and pair each remote host at its own address.
+
+browse-bridge installs browse on the remote host for you (**Set Up Host**), so
+on the remote path you install browse-bridge and the extension by hand, and
+run one command on the remote to register browse with your agent.
+
 ## Install (on the machine with the browser)
 
 Requires key-based ssh to the remote host (the app never prompts for a password
@@ -210,17 +229,76 @@ Use the **plain** host (e.g. `jon@dev004`), not an alias that carries a
    Connection** tries the login and the remote browse before anything is
    saved, and says what to do when ssh refuses. For another host, use
    **Add Host…** under the host list.
-2. **Set Up Host** → expect "Host verified".
-3. Install the **OpenCode Browse** extension in Edge/Chrome (Chrome Web Store; in Edge
-   allow extensions from other stores).
-4. **Pair browser** → in the extension: *Options → advanced / Pair with a
-   code*, enter the code and the address `localhost:19988`, click Connect.
+2. **Set Up Host** → expect "Host verified". This installs browse (the pinned
+   version) at `~/.local/bin/browse` on the remote, turns its auto-update off
+   and binds its relay to loopback. Nothing else on the remote is changed: it
+   does not register browse with any agent (step 6).
+3. Install the **OpenCode Browse** extension in Edge, Chrome or another
+   Chromium browser from the
+   [Chrome Web Store](https://chromewebstore.google.com/detail/mfnicocicmmlkpjnaffgihfjhdgjkdjg)
+   (in Edge, allow extensions from other stores first).
+4. **Pair Browser…** → the dialog shows a one-time code and this host's
+   address (`localhost:19988` for the first host). In the browser open
+   *Extensions → OpenCode Browse → Options*, expand **advanced** (or click
+   **Pair with a code**), enter the code and the address, and click
+   **Connect**. The dialog closes by itself when the browser connects.
 5. The host's row in the window, and its line in the tray tooltip, say
-   "Connected". (The tray icon is a filled green disc once every host's
-   bridge is up, which does not wait for a browser.)
+   "Connected", and the browser is listed under **Browsers** on the Status
+   tab. (The tray icon is a filled green disc once every host's bridge is up,
+   which does not wait for a browser.)
+6. **Register browse with the agent on the remote**, once per remote user.
+   The agent starts browse's MCP server (`browse mcp`) itself, so it has to
+   know about it. On the remote, run `browse install -a claude` (name your
+   agent: `opencode`, `codex`, `cursor`, … or several). If `browse` is not
+   found, Set Up Host put it at `~/.local/bin/browse`: run it by that path,
+   or add `~/.local/bin` to your `PATH`. The host's Status tab reads the
+   result back: **Agents** lists the agents browse is set up for, and says
+   "none set up" with this command until one is.
+7. **Check it from the agent.** In a new agent session on the remote, ask it
+   to call browse's `status` tool, or to open a page. `status` should list
+   your browser as connected; a page opened by the agent appears as a new tab
+   in your browser.
 
-Agents on the remote use it through the `browse` MCP server
-(`browse install -a claude` registers it; you did this once already).
+If step 7 says no browser is connected while the window says "Connected",
+the agent is most likely running a different browse (another install earlier
+on its `PATH`, or an MCP entry from before) with its own relay. `claude mcp get
+browse` on the remote shows which command it runs.
+
+## Local setup (agent and browser on one machine)
+
+When the agent runs on the machine with the browser, browse alone does the
+job and browse-bridge adds nothing: there is no tunnel to keep up. Use
+browse's own setup, from the [browse project](https://github.com/anomalyco/browse):
+
+1. Install browse (its README has the current install command; it is
+   published on npm as `@opencode/browse`).
+2. Run `browse install`. It adds browse to the agents it finds (or the ones
+   you name with `-a`, e.g. `browse install -a claude`), points you at the
+   extension and waits for it to connect. `browse extension` prints where to
+   get the extension again.
+3. If the extension asks for a code, run `browse pair` and enter the code it
+   prints with the address `localhost:19988`.
+4. `browse status` shows the relay and the connected browser; the agent's
+   `status` tool should say the same.
+
+Two things differ from the remote setup:
+
+- **Versions are yours.** browse-bridge's pin, auto-update switch and
+  Upgrade/Roll back apply only to hosts it set up. A local browse follows its
+  own update setting (`browse status` shows it; `browse update --mode off`
+  turns it off).
+- **The `local` transport in `config.json` is not this.** It runs a browse
+  relay on this machine *through* browse-bridge, and exists so the tests and
+  the headless smoke run can drive the app without ssh. It is set in the
+  config file only and is not a supported way to use the app.
+
+**Local and remote on one machine at once.** A local browse relay listens on
+`127.0.0.1:19988`, which is the address browse-bridge gives its first host,
+so that host reports the address "in use". Give the remote host another
+loopback address in its **Settings** (**Local address**, e.g. `127.0.0.2`),
+and pair a browser profile with it there. A profile follows one relay at a
+time ([below](#one-browser-profile-one-host-at-a-time)), so use one profile
+for the local relay and another for the remote host.
 
 ## Config
 
@@ -280,7 +358,7 @@ Per host (each entry in `hosts`):
 | `innerPort` | 19989, 19991, … | file only | ssh's forward port on 127.0.0.1 (internal) |
 | `remotePort` | 19988 | Settings → Advanced | relay port until status reports the real one |
 | `remoteBrowse` | `$HOME/.local/bin/browse` | Settings → Advanced | browse on the remote. Set Up Host installs browse only at the default path; anywhere else it must already be the pinned version |
-| `transport` | `ssh` | Settings → Advanced, read-only | `ssh`, or `local` to run browse on this machine (tests) |
+| `transport` | `ssh` | Settings → Advanced, read-only | `ssh`. `local` runs a relay on this machine through the app, for the tests and the smoke run only; for an agent on this machine use browse alone ([Local setup](#local-setup-agent-and-browser-on-one-machine)) |
 | `autoConnect` | true | Settings | connect when the app starts |
 | `countActions` | false | Settings | count the commands the relay sends the browser (see above) |
 | `sshOptions` | `[]` | Settings | extra `-o Key=value` options |
