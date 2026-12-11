@@ -403,7 +403,11 @@ above whenever the renderer loads.
   without `BROWSE_BIN` is still worth doing first, and must say that two tests
   skipped.
 - **`release.yml`** runs the gates again, builds the AppImage and smokes it
-  headlessly. On a PR it is a **dry run**, triggered only when the PR touches
-  the workflow files, `scripts/`, `package.json` or the lockfile; it never
-  publishes. On a pushed `v*` tag it publishes to GitHub Releases. A tag is
+  headlessly, then downloads the uploaded release files and checks them
+  against `SHA256SUMS` (`verify-release-files`, BBR-112), so the
+  upload-artifact/download-artifact pair is proven before any tag. On a PR it
+  is a **dry run**, triggered only when the PR touches the workflow files,
+  `scripts/`, `package.json` or the lockfile; it never publishes. A Dependabot
+  bump of either artifact action touches the workflow, so its PR runs that
+  round trip. On a pushed `v*` tag it publishes to GitHub Releases. A tag is
   never pushed as part of an issue's PR (AGENTS.md).

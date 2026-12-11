@@ -96,6 +96,24 @@ test('release workflow: reuses the gates workflow, which is callable', () => {
   assert.match(release, /uses: \.\/\.github\/workflows\/gates\.yml/);
 });
 
+test('release workflow: every run downloads the release files as publish does and checks them, before publish (BBR-112)', () => {
+  const job = (name) => {
+    const m = release.match(new RegExp(`^  ${name}:\\n((?:    .*\\n|\\s*\\n)*)`, 'm'));
+    assert.ok(m, `job ${name} exists`);
+    return m[1];
+  };
+  const verify = job('verify-release-files');
+  const publish = job('publish');
+  assert.match(verify, /^    needs: build$/m);
+  assert.doesNotMatch(verify, /^    if:/m, 'runs on the PR dry run too');
+  assert.match(publish, /^    needs: verify-release-files$/m);
+  const download = (body) => body.match(/uses: (actions\/download-artifact@[0-9a-f]{40})/)?.[1];
+  assert.ok(download(verify), 'verify uses a pinned download-artifact');
+  assert.equal(download(verify), download(publish), 'the same download-artifact as publish');
+  assert.match(verify, /name: release-files/);
+  assert.match(verify, /sha256sum --check --strict SHA256SUMS/);
+});
+
 test('release workflow: publishing is gated to a v* tag push, and only the publish job can write', () => {
   assert.match(release, /if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\)/);
   assert.equal((release.match(/contents: write/g) ?? []).length, 1);

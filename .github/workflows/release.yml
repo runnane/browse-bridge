@@ -1,6 +1,7 @@
 # Builds, smokes and publishes the AppImage when a v* tag is pushed (BBR-72).
 #
-#   guard -> gates (the gates workflow, called) -> build (+ smoke, checksums) -> publish
+#   guard -> gates (the gates workflow, called) -> build (+ smoke, checksums)
+#     -> verify-release-files (download + sha256sum, every trigger) -> publish
 #
 # The tag is pushed by a human after the release-it bump PR has merged (README,
 # "Cutting a release"). Only a tag push publishes. The pull_request trigger is
@@ -129,8 +130,33 @@ jobs:
           if-no-files-found: error
           path: ${{ runner.temp }}/smoke/out/
 
-  publish:
+  # Download the release files the way publish does and check them, on every
+  # trigger (BBR-112). publish runs only on a tag, so without this the dry run
+  # never exercised download-artifact, and an upload/download version pair
+  # that cannot round-trip would first show up as a release that never
+  # publishes. It inherits the workflow's read-only token: publish stays the
+  # only job that can write, and it still runs only on a tag.
+  verify-release-files:
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release
+
+      - name: Check the downloaded release files
+        working-directory: release
+        run: |
+          ls -l
+          test "$(ls ./*.AppImage | wc -l)" -eq 1
+          test -s latest-linux.yml
+          test -s SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+
+  publish:
+    needs: verify-release-files
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
