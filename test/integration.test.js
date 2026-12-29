@@ -7,6 +7,7 @@
  *
  * It always stops the relay it started, by the pid browse reports.
  */
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -57,7 +58,7 @@ test('integration: setup, status, pairing and proxied traffic against real brows
     if (pid) process.kill(pid, 'SIGTERM');
   });
 
-  const setup = await ctl.setupRemote();
+  const setup = await ctl.setupRemote(execFileSync(BIN, ['version'], { encoding: 'utf8' }).trim());
   assert.deepEqual(setup.problems, [], 'setup verified at the receiver');
   assert.equal(setup.steps.install, 'skip');
 

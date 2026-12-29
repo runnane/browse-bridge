@@ -42,7 +42,7 @@ export function trayTooltip(agg, { version = '', configFailure = null } = {}) {
  * The tray menu as plain data. An item that does something carries `action`
  * (and `hostId` for a host's own controls); a host action that opens a
  * dialog in the window also carries `show: true`, so the window comes up
- * with that host selected. Host actions are HOST_ACTIONS names (hosts.js),
+ * with that host selected. Host actions are HOST_ACTIONS names (hosts.js) or `setup` (main.js setupHost),
  * dispatched by host id — never "the first host".
  *
  * Byte counters are left out on purpose: they change on every extension

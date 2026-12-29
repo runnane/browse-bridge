@@ -8,6 +8,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The app installs whatever browse is newest (BBR-113), so ask every day whether
+  # the newest one still works with it.
+  schedule:
+    - cron: '17 5 * * *'
   # Called by release.yml (BBR-72), so a release runs exactly these gates.
   workflow_call:
 
@@ -39,13 +43,11 @@ jobs:
           echo "/bin/sh -> $target"
           test "$(basename "$target")" = dash
 
-      - name: Fetch the pinned browse binary
+      - name: Fetch the newest stable browse binary
         run: |
-          version="$(node scripts/print-pinned-browse-version.js)"
-          echo "pinned browse version: $version"
           mkdir -p "$RUNNER_TEMP/browse"
           cd "$RUNNER_TEMP/browse"
-          npm pack "@opencode/browse-linux-x64@$version"
+          npm pack "@opencode/browse-linux-x64@latest"
           tar xzf ./*.tgz
           ./package/bin/browse version
           echo "BROWSE_BIN=$RUNNER_TEMP/browse/package/bin/browse" >> "$GITHUB_ENV"

@@ -5,8 +5,8 @@ npm run gates                                   # syntax check + node --test tes
 BROWSE_BIN=/path/to/browse npm run gates        # + the two integration tests
 ```
 
-**Always set `BROWSE_BIN`** to a real browse binary of the pinned version
-(`PINNED_BROWSE_VERSION` in `src/core/config.js`). Without it the two
+**Always set `BROWSE_BIN`** to a real browse binary, the newest stable one:
+that is what the app installs (BBR-113, no pin). Without it the two
 integration tests **skip**, and a green run then says nothing about browse
 itself. Say which ran when you quote a result.
 
@@ -14,7 +14,7 @@ Get a binary without installing anything globally:
 
 ```bash
 mkdir -p /tmp/bb-browse && cd /tmp/bb-browse
-npm pack @opencode/browse-linux-x64@<pinned> && tar xzf *.tgz
+npm pack @opencode/browse-linux-x64@latest && tar xzf *.tgz
 # → /tmp/bb-browse/package/bin/browse
 ```
 
@@ -31,6 +31,7 @@ for the gates to run without `BROWSE_BIN`, and say so whenever they do.
 
 | date | call | verdict |
 | --- | --- | --- |
+| 2026-12-29 | the plain step for 0.5.3, alone, into the job's tmp dir, attended session (BBR-113) | passed |
 | 2026-11-28 | the plain step for 0.1.5, alone, into the job's tmp dir instead of `/tmp`, attended orchestrator session (BBR-81) | passed |
 | 2026-11-24 | the plain step for 0.1.5, alone, unattended orchestrator session not worktree-isolated (BBR-89 sweep) | passed |
 | 2026-11-23 | the plain step for 0.1.4, alone (BBR-76) | refused, *Undermining Oversight* |
@@ -47,8 +48,6 @@ Real tarballs downloaded and run **inside throwaway Docker containers** passed
 on both days (BBR-64, BBR-66, BBR-67). A binary inside a container does not
 give `BROWSE_BIN` a host path, and copying one out to dodge a refusal is
 routing around it.
-
-Is the pin still safe against upstream's newest stable? `node scripts/check-browse-pin.js` compares the extension protocol range and pairing scheme from source (network, not in the gates; exit 0 compatible, 1 not, 2 network error). It does not replace the `BROWSE_BIN` run.
 
 The gates need node plus the system tools the setup script uses (bash, sh,
 tar, gzip, coreutils, grep, sed, awk, openssl), all from the host, nothing from
@@ -96,7 +95,7 @@ So **never append `--help` to `pair`, `serve`, `restart`, `update` or `mcp`**.
 `browse pair --list` is the read-only way to see paired browsers. Measured
 in the same setup, it printed the list and started no relay. If a probe does
 start a relay, stop it by the pid that holds its port (`ss -ltnp`), never by
-name. Re-measure when the pin moves past 0.1.5.
+name. Not re-measured on a newer browse, so assume it still holds.
 
 ## What each test needs, and leaves behind
 
@@ -168,7 +167,8 @@ signal that pid. Never kill by name. A leaked ssh ControlMaster shows up as
   display.
   `BB_SMOKE_OUT=<prefix> bin/browse-bridge --ozone-platform=headless` renders
   the window only, and skips the tray. `BB_THEME=dark|light`,
-  `BB_SMOKE_SIZE=WxH` and `BB_SMOKE_PAIR=1` (needs a local relay config) vary
+  `BB_SMOKE_SIZE=WxH` and `BB_SMOKE_PAIR=1` (needs a local relay config, and `BB_SMOKE_BROWSE` set to that
+  browse's version) vary
   the render. It writes `<prefix>-<tab>.png` and `<prefix>.json` (any console
   errors are listed there). With two or more hosts configured it also selects
   the second host and writes `<prefix>-host2.png`, `<prefix>-host2-log.png`
@@ -395,8 +395,11 @@ above whenever the renderer loads.
 
 `ci: github-hosted`. Two workflows in `.github/workflows/`:
 
-- **`gates.yml`** runs `npm run gates` on every PR and on every push to
-  `main`, with `BROWSE_BIN` set to the pinned browse, so **nothing skips**. Its
+- **`gates.yml`** runs `npm run gates` on every PR, on every push to `main`
+  and once a day, with `BROWSE_BIN` set to the newest stable browse, so
+  **nothing skips**. A red run with no change here means a new browse broke
+  something (BBR-113); `release.yml` calls the same gates, so it blocks a
+  release too. Its
   `gates` check is the one the merge waits for. It is the only place the two
   browse integration tests are guaranteed to run, because the local download
   of browse is classifier-refused in some sessions (table above). A local run

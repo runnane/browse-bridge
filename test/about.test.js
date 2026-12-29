@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { LINKS, REPO_URL, aboutInfo, isStoreUrl, linkUrl, splitStoreLinks } from '../src/core/about.js';
-import { PINNED_BROWSE_VERSION } from '../src/core/config.js';
 
 test('about: the repository link is the project on GitHub', () => {
   assert.equal(REPO_URL, 'https://github.com/runnane/browse-bridge');
@@ -27,11 +26,10 @@ test('about: every link is https and the allowlist cannot be extended at run tim
   assert.equal(linkUrl('evil'), null);
 });
 
-test('about: the dialog data names the running version, the licence, the browse pin and every link', () => {
+test('about: the dialog data names the running version, the licence and every link', () => {
   const info = aboutInfo({ version: '0.1.0+3 1b86d65' });
   assert.equal(info.name, 'browse-bridge');
   assert.equal(info.version, '0.1.0+3 1b86d65');
-  assert.equal(info.browseVersion, PINNED_BROWSE_VERSION);
   assert.deepEqual(info.links.map((l) => l.key), Object.keys(LINKS));
   assert.equal(info.links.find((l) => l.key === 'repo').url, REPO_URL);
   assert.equal(aboutInfo().version, 'unknown');

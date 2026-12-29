@@ -213,7 +213,7 @@
       <svg viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2M9 11.5l-1.2 1.2a2.6 2.6 0 0 1-3.7-3.7L5.3 7.8"/></svg><span>Pair Browser…</span>
     </button>
     <div class="tb-sep"></div>
-    <button class="tb" id="btnSetup" title="Install the pinned browse, turn auto-update off, bind the relay to loopback, and verify">
+    <button class="tb" id="btnSetup" title="Install the newest browse, turn auto-update off, bind the relay to loopback, and verify">
       <svg viewBox="0 0 16 16"><path d="M10.5 2.5a3 3 0 0 0-3.9 3.9L2.5 10.5l3 3 4.1-4.1a3 3 0 0 0 3.9-3.9l-1.8 1.8-1.7-.4-.4-1.7z"/></svg><span>Set Up Host</span>
     </button>
     <button class="tb" id="btnRelay" title="Restart the relay on the remote host (starts it if it is not running)">
@@ -236,7 +236,7 @@
     <ul class="hostlist" id="hostList" role="listbox" aria-label="Hosts"></ul>
     <div class="sidebar-title">App</div>
     <ul class="navlist" role="listbox" aria-label="App settings">
-      <li class="hostrow" id="navGeneral" tabindex="0" role="option" aria-selected="false" title="App-wide settings: start at login, check for updates, status poll interval, the pinned browse version, the config file">
+      <li class="hostrow" id="navGeneral" tabindex="0" role="option" aria-selected="false" title="App-wide settings: start at login, check for updates, status poll interval, the config file">
         <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/></svg><span class="hostname">General</span>
       </li>
     </ul>
@@ -275,8 +275,7 @@
         <span class="label">Agent tabs:</span><span class="value" id="tabs">—</span>
         <span class="label">Agents:</span><span class="value" id="agents">—</span>
         <span class="label">Auto-update:</span><span class="value" id="autoupdate">—</span>
-        <span class="label">browse to run:</span><span class="value" id="browseWant">—</span>
-        <span class="label">Upstream:</span><span class="value" id="browseUpstream">—</span>
+        <span class="label">Newest browse:</span><span class="value" id="browseUpstream">—</span>
       </div>
       <!-- BBR-98: one row per browser the relay lists; rows are built in renderer.js with textContent (names come from the extension). -->
       <div class="section">Browsers</div>
@@ -295,7 +294,7 @@
       <div class="buttons" style="justify-content:flex-start;margin-top:12px">
         <button class="btn" id="btnCheckBrowse" title="Ask the npm registry for the newest stable browse now, instead of waiting for the daily check">Check Now</button>
         <button class="btn" id="btnUpgradeBrowse" hidden title="Install this browse version on the selected host only, then check the version, auto-update off, loopback only and that the browser reconnects">Upgrade browse</button>
-        <button class="btn" id="btnRollbackBrowse" hidden title="Put the selected host back on the app's pinned browse, and verify it there">Roll back browse</button>
+        <button class="btn" id="btnRollbackBrowse" hidden title="Put the selected host back on the browse it ran before its last install, and verify it there">Roll back browse</button>
       </div>
       <div class="msg" id="browseResult" role="status" hidden style="margin-top:8px"><p id="browseResultText"></p></div>
     </section>
@@ -374,7 +373,7 @@
             <span></span><div class="hint"><div class="muted">The relay's port on the remote host until its status reports the real one; the extension pairs on the same port. 19988 unless the remote moved it</div><div class="field-error" id="errRemotePort" hidden></div></div>
             <label class="label" for="fRemoteBrowse">Remote browse path:</label>
             <input type="text" id="fRemoteBrowse" name="remoteBrowse" spellcheck="false" placeholder="$HOME/.local/bin/browse">
-            <span></span><div class="hint"><div class="muted">Set Up Host installs and upgrades browse only at $HOME/.local/bin/browse. At any other path browse must already be the pinned version: setup checks it there and installs nothing. Empty means the default</div><div class="field-error" id="errRemoteBrowse" hidden></div></div>
+            <span></span><div class="hint"><div class="muted">Set Up Host installs and upgrades browse only at $HOME/.local/bin/browse. At any other path setup uses the browse that is there and installs nothing. Empty means the default</div><div class="field-error" id="errRemoteBrowse" hidden></div></div>
             <span class="label">Transport:</span>
             <span class="value mono" id="fTransport">ssh</span>
             <span></span><div class="hint"><div class="muted">Shown here, not edited: local (browse on this machine, for tests) is set in the config file only</div></div>
@@ -408,9 +407,6 @@
           <label class="label" for="fPoll">Status poll interval:</label>
           <span><input type="text" id="fPoll" name="pollSeconds" inputmode="numeric" spellcheck="false" placeholder="10" style="width:90px"> seconds</span>
           <span></span><div class="hint"><div class="muted">How often each host's relay status is checked, 2 to 3600; applies to every host without reconnecting</div><div class="field-error" id="errPollSeconds" hidden></div></div>
-          <span class="label">Pinned browse:</span>
-          <span class="value mono selectable" id="gBrowseVersion">—</span>
-          <span></span><div class="hint"><div class="muted" id="gPinNote"></div></div>
           <span class="label">Config file:</span>
           <span class="value mono selectable" id="gConfigPath">—</span>
           <span></span><span><button type="button" class="btn" id="btnOpenConfig" title="Open config.json in the desktop's editor, for anything this window does not edit">Open Config File</button></span>
@@ -480,7 +476,7 @@
       <ol>
         <li>On the <b>Settings</b> tab, enter the <b>SSH host</b> (<span class="mono">user@host</span> or an <span class="mono">~/.ssh/config</span> alias without a LocalForward; the field suggests the aliases it finds) and click <b>Apply</b>. <b>Test Connection</b> tries the login and the remote browse first, without saving.
           The app never prompts for a password: use key-based ssh (an agent, or <span class="mono">IdentityFile</span> under SSH options).</li>
-        <li>Click <b>Set Up Host</b>. It installs the pinned browse (<span class="mono" id="helpBrowseVersion"></span>) on the remote, turns auto-update off,
+        <li>Click <b>Set Up Host</b>. It installs the newest stable browse on the remote, turns auto-update off,
           binds the relay to loopback and checks all of it there. Expect a "Host verified" message.</li>
         <li>Install the <b>OpenCode Browse</b> extension in Edge or Chrome.</li>
         <li>Click <b>Pair Browser…</b> and enter the code and the address it shows in the extension's options
@@ -503,7 +499,7 @@
       <h3>What the states mean</h3>
       <dl class="states" id="helpStates">
         <dt data-state="ready">Connected</dt><dd>Tunnel up, relay running, a browser connected.</dd>
-        <dt data-state="warning">Connected, with warnings</dt><dd>Working, but auto-update is on, a browse version other than the one this host is set to run (the pin, unless it was upgraded on its own) is running, or an upgrade did not verify. The warning shows in a bar above the tabs; <b>Set Up Host</b> fixes the first two, <b>Roll back browse</b> the last.</dd>
+        <dt data-state="warning">Connected, with warnings</dt><dd>Working, but auto-update is on or an upgrade did not verify. The warning shows in a bar above the tabs; <b>Set Up Host</b> fixes the first, <b>Roll back browse</b> undoes the second.</dd>
         <dt data-state="needsPairing">Browser not connected</dt><dd>The bridge is up but no browser is connected: click <b>Pair Browser…</b>, or point the extension at this host's address.</dd>
         <dt data-state="relayIdle">Relay not running</dt><dd>Since browse 0.1.4 the relay no longer shuts itself down when idle, so this means something went wrong: it crashed, was stopped, or the host rebooted. Click <b>Restart Relay</b>; if it does not come back, the Log tab (relay log) says why.</dd>
         <dt data-state="connecting">Connecting</dt><dd>The tunnel is starting.</dd>
@@ -515,13 +511,13 @@
 
       <h3>Tabs and tray</h3>
       <ul>
-        <li><b>Status</b>: tunnel, relay, browser, agent tabs and auto-update for the selected host, and the browse version it is set to run.
-          Once a day (with <b>Check for updates</b> on) the app asks the npm registry for the newest browse and says whether this release was tested with it.
-          <b>Upgrade browse</b> installs it on the selected host only and verifies it there; <b>Roll back browse</b> puts that host back on the pin. Nothing upgrades on its own.</li>
+        <li><b>Status</b>: tunnel, relay, browser, agent tabs and auto-update for the selected host, and the browse version it runs.
+          Once a day (with <b>Check for updates</b> on) the app asks the npm registry for the newest browse.
+          <b>Upgrade browse</b> installs it on the selected host only and verifies it there; <b>Roll back browse</b> puts that host back on the version it ran before. Nothing upgrades on its own.</li>
         <li><b>Traffic</b>: bytes, rate and connections; with <b>Count browser actions</b> ticked in Settings, the names of the commands sent to the browser (never their contents).</li>
         <li><b>Log</b>: this host's lines, all hosts, or the remote relay log. <b>Open Log File</b> opens the full log.</li>
         <li><b>Settings</b>: the selected host's ssh destination, address and options. Its relay port and remote browse path are under <b>Advanced</b>.</li>
-        <li><b>General</b>, below the host list: settings for the whole app. These are <b>Start browse-bridge at login</b>, <b>Check for updates</b>, the <b>Status poll interval</b> and the pinned browse version.
+        <li><b>General</b>, below the host list: settings for the whole app. These are <b>Start browse-bridge at login</b>, <b>Check for updates</b> and the <b>Status poll interval</b>.
           A newer browse-bridge shows as "Update available" in the status bar and the tray; <b>Update and Restart</b> in About installs it. <b>Open Config File</b> opens config.json for anything the window does not edit.</li>
       </ul>
       <p>Closing the window keeps the tunnels running in the tray. The tray menu has each host's own controls and <b>Quit</b>.</p>

@@ -93,7 +93,7 @@ function hostSection(h, hide) {
       innerPort: c.innerPort,
       remotePort: c.remotePort,
       remoteBrowse: c.remoteBrowse,
-      browseVersion: c.browseVersion,
+      previousBrowseVersion: c.previousBrowseVersion,
       autoConnect: c.autoConnect,
       countActions: c.countActions,
       sshOptions: (c.sshOptions ?? []).map((o) => sshOptionLine(o, hide)),
@@ -110,14 +110,13 @@ function hostSection(h, hide) {
  * @param {object} p
  * @param {string} p.version          the app version string (core/version.js)
  * @param {object} [p.runtime]        { electron, node, chrome, os, session } as strings
- * @param {string} p.pinned           the pinned browse version
  * @param {object[]} p.hosts          per-host snapshots (Controller.snapshot()), each with its `config`
  * @param {object[]} p.log            the Logger ring: { ts, level, source, message, host? }
  * @param {boolean} [p.hideHostNames] replace destinations, names and ids by host-N (default true)
  * @param {string} [p.homeDir]        replaced by ~ when hiding
  * @returns {string} Markdown
  */
-export function buildDiagnostics({ version, runtime = {}, pinned, hosts = [], log = [], hideHostNames = true, homeDir = null } = {}) {
+export function buildDiagnostics({ version, runtime = {}, hosts = [], log = [], hideHostNames = true, homeDir = null } = {}) {
   const hide = hideHostNames !== false;
   const numbered = hosts.map((h, i) => ({ ...h, n: i + 1 }));
   const rt = runtime ?? {};
@@ -127,7 +126,6 @@ export function buildDiagnostics({ version, runtime = {}, pinned, hosts = [], lo
     `- app: ${oneLine(version) || 'unknown'}`,
     `- Electron ${rt.electron ?? '?'}, Chromium ${rt.chrome ?? '?'}, Node ${rt.node ?? '?'}`,
     `- OS: ${rt.os ?? '?'}; session: ${rt.session || 'unknown'}`,
-    `- pinned browse: ${pinned ?? 'unknown'}`,
     `- host names: ${hide ? 'hidden, hosts are numbered' : 'shown'}`,
     '',
     `## Hosts (${numbered.length})`,

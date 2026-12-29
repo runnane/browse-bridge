@@ -6,7 +6,7 @@
  * buttons carry the same text.
  */
 
-/** The toolbar button and tray item that installs, pins and verifies browse on the remote host. */
+/** The toolbar button and tray item that installs the newest browse and verifies it on the remote host. */
 export const SETUP_LABEL = 'Set Up Host';
 
 /** The toolbar button and tray item that runs `browse restart` on the remote host (starts the relay if it is not running). */
@@ -30,7 +30,7 @@ export const CHECK_NOW_LABEL = 'Check Now';
 /** The Status tab's button that installs a newer browse on the selected host and verifies it there (BBR-41). */
 export const UPGRADE_BROWSE_LABEL = 'Upgrade browse';
 
-/** The Status tab's button that puts a host that runs its own browse version back on the app's pin (BBR-41). */
+/** The Status tab's button that puts a host back on the browse it ran before its last install (BBR-41, BBR-113). */
 export const ROLLBACK_BROWSE_LABEL = 'Roll back browse';
 
 /** What the browse extension is called in the Chrome Web Store and on its toolbar button, since browse 0.1.5. */

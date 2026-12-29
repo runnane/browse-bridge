@@ -82,7 +82,7 @@ test('labels: every element renderer.js looks up is in index.html, and every nam
   // node --check cannot see either: a missing id or export stops the whole window from loading.
   const renderer = readFileSync(new URL('../src/ui/renderer.js', import.meta.url), 'utf8');
   const ids = [...new Set([...renderer.matchAll(/\$\('([A-Za-z0-9_-]+)'\)/g)].map((m) => m[1]))];
-  assert.ok(ids.includes('btnUpgradeBrowse') && ids.includes('browseWant'), 'the scan finds the BBR-41 elements');
+  assert.ok(ids.includes('btnUpgradeBrowse') && ids.includes('browseUpstream'), 'the scan finds the BBR-41 elements');
   for (const id of ids) assert.ok(html.includes(`id="${id}"`), `index.html has no element id="${id}"`);
   const imported = /import \{([^}]*)\} from '\.\/viewmodel\.js'/.exec(renderer)[1].split(',').map((s) => s.trim()).filter(Boolean);
   assert.ok(imported.includes('browseView'));

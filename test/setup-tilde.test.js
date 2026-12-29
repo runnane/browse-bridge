@@ -55,10 +55,10 @@ function runSetup(t, [shell, ...pre], browsePath) {
 
 for (const shell of SHELLS) {
   for (const path of ['~/bin/browse', '$HOME/bin/browse']) {
-    test(`setup script (${shell.join(' ')}): a remoteBrowse of ${path} is expanded, so the pinned install is found`, (t) => {
+    test(`setup script (${shell.join(' ')}): a remoteBrowse of ${path} is expanded, so the browse there is found`, (t) => {
       const { r, parsed } = runSetup(t, shell, path);
       assert.equal(r.status, 0, `exit ${r.status}: ${r.stdout}${r.stderr}`);
-      assert.equal(parsed.steps.install, 'skip');
+      assert.equal(parsed.steps.install, 'external');
       assert.equal(parsed.version, PIN);
     });
   }

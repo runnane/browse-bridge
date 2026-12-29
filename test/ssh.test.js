@@ -79,7 +79,7 @@ test('ssh transport: setup, tunnel, status, pairing and traffic over real ssh', 
     sshd.stop();
   });
 
-  const setup = await ctl.setupRemote();
+  const setup = await ctl.setupRemote(execFileSync(BIN, ['version'], { encoding: 'utf8' }).trim());
   assert.deepEqual(setup.problems, [], 'setup verified at the receiver, over ssh');
 
   await ctl.connect();

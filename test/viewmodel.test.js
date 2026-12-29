@@ -307,40 +307,36 @@ test('viewmodel: General takes a poll interval of 2 to 3600 whole seconds and re
   for (const bad of ['1', '0', '3601', '', 'ten', '2.5', '-5', '1e2', '0x10', undefined]) {
     assert.deepEqual(parseGeneralForm({ pollSeconds: bad }), refused, `pollSeconds ${JSON.stringify(bad)}`);
   }
-  // Only the interval is sent: the pin is shown, never edited.
-  assert.deepEqual(Object.keys(parseGeneralForm({ pollSeconds: '10', browseVersion: '9.9.9' }).fields), ['pollSeconds']);
+  // Only the interval is sent.
+  assert.deepEqual(Object.keys(parseGeneralForm({ pollSeconds: '10', other: 'x' }).fields), ['pollSeconds']);
 });
 
-test('viewmodel: the General page shows the pin and the config path, and names the per-host upgrade controls (BBR-41)', () => {
+test('viewmodel: the General page shows the poll interval and the config path', () => {
   assert.equal(generalView(null), null);
-  const v = generalView({ pollSeconds: 10, browseVersion: '0.1.4', configPath: '/cfg/config.json' });
-  assert.deepEqual([v.pollSeconds, v.browseVersion, v.configPath], ['10', '0.1.4', '/cfg/config.json']);
-  assert.ok(v.pinNote.includes(`${UPGRADE_BROWSE_LABEL} on its Status tab, and ${ROLLBACK_BROWSE_LABEL} puts it back`), v.pinNote);
-  assert.doesNotMatch(v.pinNote, /not built yet/);
+  assert.deepEqual(generalView({ pollSeconds: 10, configPath: '/cfg/config.json' }), { pollSeconds: '10', checkUpdates: true, configPath: '/cfg/config.json' });
 });
 
-// ---------- the browse version per host (BBR-41) ----------
+// ---------- the browse version per host (BBR-41, BBR-113) ----------
 
-const upstream = (latest, extra = {}) => ({ latest, detail: `browse ${latest} available (not yet tested with this app). This app pins 0.1.4.`, tested: ['0.1.4'], canCheck: true, ...extra });
-const withVersion = (browseVersion, extra = {}) => hostSnap('dev004', '127.0.0.1', { overall: 'ready', config: { browseVersion, pinnedBrowseVersion: '0.1.4' }, ...extra });
+const upstream = (latest) => ({ latest, detail: `browse ${latest} is the newest stable release.`, canCheck: true });
+const withVersion = (relayVersion, { previous, ...extra } = {}) => hostSnap('dev004', '127.0.0.1', {
+  overall: 'ready', status: { relayVersion }, config: previous ? { previousBrowseVersion: previous } : {}, ...extra,
+});
 
-test('viewmodel: a newer version is offered as Upgrade on that host, with whether it was tested', () => {
-  const v = browseView(withVersion('0.1.4'), upstream('0.1.6'));
-  assert.equal(v.version, '0.1.4, the app\'s pin');
-  assert.deepEqual(v.upgrade, { text: `${UPGRADE_BROWSE_LABEL} on dev004 to 0.1.6`, note: 'not yet tested with this app', enabled: true });
-  assert.equal(v.rollback, null, 'a host on the pin has nothing to roll back');
-  assert.equal(browseView(withVersion('0.1.4'), upstream('0.1.4', { tested: ['0.1.4'] })).upgrade, null, 'nothing newer, no button');
-  assert.equal(browseView(withVersion('0.1.4'), upstream('0.1.6', { tested: ['0.1.4', '0.1.6'] })).upgrade.note, 'tested with this app');
+test('viewmodel: a version newer than the one the host runs is offered as Upgrade on that host', () => {
+  assert.deepEqual(browseView(withVersion('0.1.4'), upstream('0.1.6')).upgrade, { text: `${UPGRADE_BROWSE_LABEL} on dev004 to 0.1.6`, enabled: true });
+  assert.equal(browseView(withVersion('0.1.6'), upstream('0.1.6')).upgrade, null, 'nothing newer, no button');
+  assert.equal(browseView(withVersion('0.1.7'), upstream('0.1.6')).upgrade, null, 'never an older one');
+  assert.equal(browseView(withVersion(null), upstream('0.1.6')).upgrade, null, 'an unknown version is not called older');
   assert.equal(browseView(withVersion('0.1.4'), null).upgrade, null, 'before any check, no button');
   assert.equal(browseView(withVersion('0.1.4', { busy: 'Pairing' }), upstream('0.1.6')).upgrade.enabled, false);
   assert.equal(browseView(withVersion('0.1.4', { overall: 'unconfigured' }), upstream('0.1.6')).upgrade.enabled, false);
 });
 
-test('viewmodel: a host on its own version shows it as such and offers Roll back to the pin', () => {
-  const v = browseView(withVersion('0.1.6'), upstream('0.1.6'));
-  assert.equal(v.version, '0.1.6, set for this host (the app pins 0.1.4; not yet tested with this app)');
-  assert.equal(v.upgrade, null, 'it already runs the newest');
-  assert.deepEqual(v.rollback, { text: `${ROLLBACK_BROWSE_LABEL} to 0.1.4`, enabled: true });
+test('viewmodel: Roll back is offered to the version the host ran before, and only when it ran another', () => {
+  assert.deepEqual(browseView(withVersion('0.1.6', { previous: '0.1.4' }), upstream('0.1.6')).rollback, { text: `${ROLLBACK_BROWSE_LABEL} to 0.1.4`, enabled: true });
+  assert.equal(browseView(withVersion('0.1.6'), upstream('0.1.6')).rollback, null);
+  assert.equal(browseView(withVersion('0.1.4', { previous: '0.1.4' }), null).rollback, null);
 });
 
 test('viewmodel: the last Upgrade shows what failed, and a verified one says so', () => {
@@ -352,8 +348,8 @@ test('viewmodel: the last Upgrade shows what failed, and a verified one says so'
 });
 
 test('viewmodel: the update notice shows in the status bar only when there is one, and About\'s buttons follow it (BBR-43)', () => {
-  assert.equal(generalView({ pollSeconds: 10, browseVersion: '0.1.4', configPath: '/c', checkUpdates: false }).checkUpdates, false);
-  assert.equal(generalView({ pollSeconds: 10, browseVersion: '0.1.4', configPath: '/c' }).checkUpdates, true, 'on unless main says off');
+  assert.equal(generalView({ pollSeconds: 10, configPath: '/c', checkUpdates: false }).checkUpdates, false);
+  assert.equal(generalView({ pollSeconds: 10, configPath: '/c' }).checkUpdates, true, 'on unless main says off');
   assert.deepEqual(updateView(null), { bar: null, text: '', subjects: [], showUpdate: false, canUpdate: false, canCheck: false });
   const available = updateView({ line: 'Update available: 2 commits', detail: 'Update available: 2 commits on origin/main.', subjects: ['a', 'b'], canUpdate: true, canCheck: true, busy: false });
   assert.deepEqual(available, { bar: 'Update available: 2 commits', text: 'Update available: 2 commits on origin/main.', subjects: ['a', 'b'], showUpdate: true, canUpdate: true, canCheck: true });

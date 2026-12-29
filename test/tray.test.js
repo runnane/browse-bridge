@@ -96,7 +96,7 @@ test('tray: each host gets a submenu of its own controls, bound to its id; app-w
   assert.ok(actions(b).every(([, , id]) => id === 'dev005'), 'every control in dev005\'s submenu acts on dev005');
   assert.equal(a[0].label, 'jon@dev004.invalid');
   // Every host action the tray dispatches is one runHostAction knows; showLogs is the shell's own.
-  for (const [, act] of [...actions(a), ...actions(b)]) assert.ok(Object.hasOwn(HOST_ACTIONS, act) || act === 'showLogs', act);
+  for (const [, act] of [...actions(a), ...actions(b)]) assert.ok(Object.hasOwn(HOST_ACTIONS, act) || ['showLogs', 'setup'].includes(act), act);
   // Dialogs that live in the window bring it up on that host.
   assert.deepEqual(a.filter((i) => i.show).map((i) => i.action), ['pair', 'setup']);
 });

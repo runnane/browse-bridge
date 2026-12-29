@@ -52,9 +52,9 @@ test('test connection over real ssh: success, an unknown host key, an unaccepted
     'GlobalKnownHostsFile=/dev/null', 'StrictHostKeyChecking=yes', 'IdentityAgent=none',
   ];
 
-  const good = await testConnection({ host: '127.0.0.1', sshOptions: opts('clientkey', 'known_hosts') }, { browseVersion: '0.1.4' });
+  const good = await testConnection({ host: '127.0.0.1', sshOptions: opts('clientkey', 'known_hosts') });
   assert.deepEqual(good.steps.map((s) => [s.name, s.level]), [['ssh', 'ok'], ['browse', 'ok']], JSON.stringify(good));
-  assert.equal(good.steps[1].text, 'browse 0.1.4 at $HOME/.local/bin/browse, the pinned version.');
+  assert.equal(good.steps[1].text, 'browse 0.1.4 at $HOME/.local/bin/browse.');
 
   const unknownHost = await testConnection({ host: '127.0.0.1', sshOptions: opts('clientkey', 'known_hosts_empty') });
   assert.equal(unknownHost.ok, false);
