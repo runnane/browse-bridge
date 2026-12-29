@@ -11,7 +11,7 @@ import { timed, createLagMonitor } from './core/stall.js';
 import { runSmoke } from './core/smoke.js';
 import { HOST_ACTIONS, HostManager, runHostAction } from './core/hosts.js';
 import { reapStaleTunnels, tunnelPidDir } from './core/procs.js';
-import { autostartArgv, isAppMenuEnabled, isAutostartEnabled, launcherArgv, offersAppMenu, setAppMenu, setAutostart, startsHidden } from './core/autostart.js';
+import { autostartArgv, isAppMenuEnabled, launcherArgv, loginEntry, offersAppMenu, setAppMenu, startsHidden } from './core/autostart.js';
 import { HostNotifier, TrayRenderer, coalesce, trayView } from './core/tray.js';
 import { readVersion } from './core/version.js';
 import { aboutInfo, isStoreUrl, linkUrl } from './core/about.js';
@@ -32,6 +32,10 @@ if (process.platform === 'linux') {
   const given = app.commandLine.getSwitchValue('disable-features');
   app.commandLine.appendSwitch('disable-features', [given, ...off].filter(Boolean).join(','));
 }
+
+// Windows shows notifications only for an app whose id matches its Start menu shortcut's (package.json build.appId),
+// and the login item is stored under the same id, which build/installer.nsh removes on uninstall (BBR-116).
+if (process.platform === 'win32') app.setAppUserModelId('io.github.runnane.browse-bridge');
 
 // Two copies would fight over the proxy port; the second one just shows the first's window.
 if (!app.requestSingleInstanceLock()) {
@@ -77,9 +81,9 @@ const paths = () => {
   };
 };
 
-/** The argv autostart re-launches: $APPIMAGE, the packaged binary, or the source checkout's launcher. */
-function launchArgv() {
-  return autostartArgv(menuArgv());
+/** Start at login (core/autostart.js): re-launches $APPIMAGE, the packaged binary, or the source checkout's launcher. */
+function autostart(launcher = menuArgv()) {
+  return loginEntry(app, autostartArgv(launcher));
 }
 
 /** The same launch without --hidden: the application-menu entry shows the window (core/autostart.js's launcherArgv). */
@@ -147,7 +151,7 @@ async function start() {
   logger.info('app', `started ${appVersion}; config ${p.config}`);
 
   // Keep an existing login entry in the current form (earlier releases wrote it without --hidden).
-  if (isAutostartEnabled()) setAutostart(true, launchArgv());
+  if (autostart().enabled()) autostart().set(true);
   // Likewise the application-menu entry follows the checkout's or the AppImage's current location.
   if (appMenuOffered() && isAppMenuEnabled()) setAppMenu(true, menuArgv());
   // A launch by hand shows the window; only the login autostart (--hidden) starts in the tray.
@@ -288,7 +292,7 @@ async function createAppUpdates() {
       },
       // electron-updater kept the running file's name unless it carried a version; if it did not, follow the new file.
       onPathChanged: (path) => {
-        if (isAutostartEnabled()) setAutostart(true, autostartArgv([path]));
+        if (autostart().enabled()) autostart([path]).set(true);
         if (appMenuOffered() && isAppMenuEnabled()) setAppMenu(true, [path]);
       },
     });
@@ -391,7 +395,7 @@ async function runUpdate() {
   (res.ok ? logger.info : logger.warn).call(logger, 'update', res.message);
   if (res.relaunch) {
     // Still "updating" while every host stops, so the button does not come back live before the restart.
-    app.relaunch({ execPath: menuArgv()[0], args: [] });
+    app.relaunch({ execPath: menuArgv()[0], args: menuArgv().slice(1) });
     await quit();
     return res;
   }
@@ -533,7 +537,7 @@ function renderTray() {
   if (!trayRenderer || quitting) return;
   try {
     trayRenderer.render(trayView(hosts.snapshot(), {
-      autostart: isAutostartEnabled(), version: appVersion, configFailure: store?.failure ?? null, update: updateSummary(updateState()).line,
+      autostart: autostart().enabled(), version: appVersion, configFailure: store?.failure ?? null, update: updateSummary(updateState()).line,
     }));
   } catch (err) {
     report(err);
@@ -544,7 +548,7 @@ function renderTray() {
 const APP_ACTIONS = {
   showWindow: () => showWindow(),
   openLogFile: () => shell.openPath(paths().log),
-  autostart: (item) => { setAutostart(item.checked, launchArgv()); trayUpdate.run(); },
+  autostart: (item) => { autostart().set(item.checked); trayUpdate.run(); },
   quit: () => quit(),
   showLogs: (_item, id) => showWindow({ id, tab: 'log' }),
   showHelp: () => showWindow({ dialog: 'help' }),
@@ -708,14 +712,14 @@ function registerIpc() {
   ipcMain.handle('copyDiagnostics', (_e, hideHostNames) => copyDiagnostics(hideHostNames));
   ipcMain.handle('copy', (_e, text) => clipboard.writeText(String(text)));
   ipcMain.handle('openLogFile', () => shell.openPath(paths().log));
-  ipcMain.handle('autostart', () => isAutostartEnabled());
+  ipcMain.handle('autostart', () => autostart().enabled());
   ipcMain.handle('appMenu', () => ({ offered: appMenuOffered(), enabled: isAppMenuEnabled() }));
   ipcMain.handle('setAppMenu', (_e, on) => {
     if (!appMenuOffered()) return; // a package-manager build ships its own entry
     setAppMenu(Boolean(on), menuArgv());
   });
   ipcMain.handle('setAutostart', (_e, on) => {
-    setAutostart(Boolean(on), launchArgv());
+    autostart().set(Boolean(on));
     trayUpdate.run(); // the tray's Start at login checkbox follows
   });
   // The General page (BBR-45): app-wide settings go through the same store; only the poll interval is editable.

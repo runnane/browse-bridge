@@ -1,5 +1,6 @@
 /**
- * Reading /proc, and the tunnel pid records (BBR-109). Linux only, like the app.
+ * Reading /proc, and the tunnel pid records (BBR-109). Linux only: on Windows every reader finds nothing,
+ * and no record is needed, as Node puts its children in a job object that ends with the app (BBR-116).
  * Every reader is injected so the tests never depend on this machine's processes.
  * Nothing here signals a process by name: a stale tunnel is reaped by its recorded
  * pid, and only when that pid still runs the exact argv recorded for it.

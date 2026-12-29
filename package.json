@@ -20,6 +20,7 @@
     "check": "node scripts/check-syntax.js",
     "gates": "node scripts/check-syntax.js && BB_FORBID_SSH=1 node --test test/*.test.js",
     "dist": "electron-builder --linux AppImage --publish never",
+    "dist:win": "electron-builder --win --x64 --publish never",
     "release": "release-it"
   },
   "devDependencies": {
@@ -55,6 +56,32 @@
       "syncDesktopName": true,
       "category": "Network",
       "artifactName": "browse-bridge-${arch}.AppImage"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "browse-bridge-setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "browse-bridge-portable-${version}-${arch}.${ext}",
+      "unpackDirName": false
     },
     "publish": {
       "provider": "github",

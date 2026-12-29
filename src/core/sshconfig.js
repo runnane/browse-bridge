@@ -50,7 +50,7 @@ function blockMatches(patterns, name) {
 /** Where an Include argument points: ~/ is the home, a relative path is under ~/.ssh. */
 export function includePath(arg, home) {
   if (arg.startsWith('~/')) return `${home}/${arg.slice(2)}`;
-  if (arg.startsWith('/')) return arg;
+  if (arg.startsWith('/') || /^[A-Za-z]:[\\/]/.test(arg)) return arg;
   return `${home}/.ssh/${arg}`;
 }
 
@@ -112,7 +112,8 @@ export const fsReader = Object.freeze({
   glob(pattern) {
     if (!/[*?]/.test(pattern)) return [pattern];
     const parts = pattern.split('/');
-    let bases = [parts[0] === '' ? '/' : parts[0]];
+    // A bare "C:" means the current directory on that drive, so a drive keeps its slash.
+    let bases = [parts[0] === '' || /^[A-Za-z]:$/.test(parts[0]) ? `${parts[0]}/` : parts[0]];
     for (const part of parts.slice(1)) {
       if (!part) continue;
       if (!/[*?]/.test(part)) {

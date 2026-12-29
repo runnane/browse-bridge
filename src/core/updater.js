@@ -266,6 +266,7 @@ export function updateSummary(state) {
   else if (!result) detail = 'Not checked yet.';
   else if (result.status === 'failed') detail = `Could not check for updates: ${result.reason}.`;
   else if (result.status === 'current') detail = release ? `Up to date: browse-bridge ${result.version} is the newest release.` : `Up to date with origin/${result.branch}.`;
+  else if (release && result.manual) detail = `browse-bridge ${result.version} is available. The portable exe does not update itself: download the new one from GitHub Releases.`;
   else if (release) {
     detail = result.downloaded
       ? `browse-bridge ${result.version} is downloaded and installs when browse-bridge quits. ${UPDATE_LABEL} installs it now (every host is stopped first).`

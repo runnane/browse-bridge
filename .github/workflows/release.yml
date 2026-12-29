@@ -1,6 +1,8 @@
-# Builds, smokes and publishes the AppImage when a v* tag is pushed (BBR-72).
+# Builds, smokes and publishes the AppImage (BBR-72) and the Windows x64 setup
+# and portable exes (BBR-116) when a v* tag is pushed.
 #
-#   guard -> gates (the gates workflow, called) -> build (+ smoke, checksums)
+#   guard -> gates (the gates workflow, called)
+#     -> build (AppImage) and build-windows, each + smoke, checksums
 #     -> verify-release-files (download + sha256sum, every trigger) -> publish
 #
 # The tag is pushed by a human after the release-it bump PR has merged (README,
@@ -19,6 +21,7 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/gates.yml
       - scripts/**
+      - build/**
       - package.json
       - pnpm-lock.yaml
 
@@ -130,6 +133,65 @@ jobs:
           if-no-files-found: error
           path: ${{ runner.temp }}/smoke/out/
 
+  # The two exes, built and run on Windows. They are not code signed.
+  build-windows:
+    needs: gates
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        run: npm install -g "pnpm@$env:PNPM_VERSION"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: The app's ssh code against a real sshd
+        run: node scripts/windows-ssh-check.js
+
+      - name: Build the setup and portable exes
+        run: pnpm run dist:win
+
+      # A newer version of the same tree, only to update to: it is never uploaded.
+      - name: Build a newer version for the update check
+        run: pnpm exec electron-builder --win nsis --x64 --publish never "-c.extraMetadata.version=99.0.0" "-c.directories.output=dist-next"
+
+      - name: Run, install, update and uninstall
+        run: node scripts/windows-smoke.js dist dist-next "$env:RUNNER_TEMP/smoke"
+
+      # Its own file name: both builds' files are downloaded into one directory.
+      - name: Checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum browse-bridge-*.exe browse-bridge-*.exe.blockmap latest.yml | sed 's# [*]#  #' > SHA256SUMS-windows
+          cat SHA256SUMS-windows
+          sha256sum --check SHA256SUMS-windows
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files-windows
+          if-no-files-found: error
+          path: |
+            dist/browse-bridge-*.exe
+            dist/browse-bridge-*.exe.blockmap
+            dist/latest.yml
+            dist/SHA256SUMS-windows
+
+      - name: Upload the smoke output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-output-windows
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/smoke/
+
   # Download the release files the way publish does and check them, on every
   # trigger (BBR-112). publish runs only on a tag, so without this the dry run
   # never exercised download-artifact, and an upload/download version pair
@@ -137,13 +199,14 @@ jobs:
   # publishes. It inherits the workflow's read-only token: publish stays the
   # only job that can write, and it still runs only on a tag.
   verify-release-files:
-    needs: build
+    needs: [build, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-files
+          pattern: release-files*
+          merge-multiple: true
           path: release
 
       - name: Check the downloaded release files
@@ -152,7 +215,12 @@ jobs:
           ls -l
           test "$(ls ./*.AppImage | wc -l)" -eq 1
           test -s latest-linux.yml
-          test -s SHA256SUMS
+          test "$(ls ./browse-bridge-setup-*-x64.exe | wc -l)" -eq 1
+          test "$(ls ./browse-bridge-setup-*-x64.exe.blockmap | wc -l)" -eq 1
+          test "$(ls ./browse-bridge-portable-*-x64.exe | wc -l)" -eq 1
+          test -s latest.yml
+          cat SHA256SUMS-windows >> SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 6
           sha256sum --check --strict SHA256SUMS
 
   publish:
@@ -165,17 +233,21 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-files
+          pattern: release-files*
+          merge-multiple: true
           path: release
 
-      # latest-linux.yml is electron-updater's feed: it must be uploaded.
+      # latest-linux.yml and latest.yml (Windows) are electron-updater's feeds: they must be uploaded.
+      # The .blockmap lets an installed Windows app download only what changed.
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
+          cat release/SHA256SUMS-windows >> release/SHA256SUMS
           ls -l release
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes $prerelease \
-            release/*.AppImage release/latest-linux.yml release/SHA256SUMS
+            release/*.AppImage release/latest-linux.yml \
+            release/*.exe release/*.exe.blockmap release/latest.yml release/SHA256SUMS

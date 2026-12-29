@@ -104,13 +104,16 @@ test('release workflow: every run downloads the release files as publish does an
   };
   const verify = job('verify-release-files');
   const publish = job('publish');
-  assert.match(verify, /^    needs: build$/m);
+  assert.match(verify, /^    needs: \[build, build-windows\]$/m);
   assert.doesNotMatch(verify, /^    if:/m, 'runs on the PR dry run too');
   assert.match(publish, /^    needs: verify-release-files$/m);
   const download = (body) => body.match(/uses: (actions\/download-artifact@[0-9a-f]{40})/)?.[1];
   assert.ok(download(verify), 'verify uses a pinned download-artifact');
   assert.equal(download(verify), download(publish), 'the same download-artifact as publish');
-  assert.match(verify, /name: release-files/);
+  for (const body of [verify, publish]) {
+    assert.match(body, /pattern: release-files\*\n\s+merge-multiple: true/);
+    assert.match(body, /cat \S*SHA256SUMS-windows >> \S*SHA256SUMS\n/, 'one SHA256SUMS covers both builds');
+  }
   assert.match(verify, /sha256sum --check --strict SHA256SUMS/);
 });
 
@@ -118,4 +121,20 @@ test('release workflow: publishing is gated to a v* tag push, and only the publi
   assert.match(release, /if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\)/);
   assert.equal((release.match(/contents: write/g) ?? []).length, 1);
   assert.match(release, /^permissions:\n  contents: read/m);
+});
+
+test('release workflow: the Windows exes and their update feed are published (BBR-116)', () => {
+  const create = release.slice(release.indexOf('gh release create'));
+  for (const f of ['release/*.exe ', 'release/*.exe.blockmap', 'release/latest.yml', 'release/latest-linux.yml', 'release/*.AppImage']) {
+    assert.ok(create.includes(f), `${f} is uploaded`);
+  }
+  assert.equal(pkg.build.nsis.artifactName, 'browse-bridge-setup-${version}-${arch}.${ext}');
+  assert.equal(pkg.build.portable.artifactName, 'browse-bridge-portable-${version}-${arch}.${ext}');
+  // A fixed unpack directory is deleted by a second launch while the first still runs from it.
+  assert.equal(pkg.build.portable.unpackDirName, false);
+});
+
+test('windows: main sets the app id the installer gives the shortcut (BBR-116)', () => {
+  const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.equal(/setAppUserModelId\('([^']+)'\)/.exec(main)?.[1], pkg.build.appId);
 });

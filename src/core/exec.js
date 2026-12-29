@@ -66,10 +66,16 @@ export function assertSshAllowed(cmd, args, penv = process.env) {
   throw new Error(msg);
 }
 
+/**
+ * On Windows ssh.exe is a console program: started by a GUI app it opens a console window,
+ * once per status poll, unless hidden (BBR-116). Ignored elsewhere.
+ */
+const HIDDEN = Object.freeze({ windowsHide: true });
+
 /** `spawn` behind the test guard; the tunnel's default spawner. */
 export function guardedSpawn(cmd, args, opts) {
   assertSshAllowed(cmd, args);
-  return spawn(cmd, args, opts);
+  return spawn(cmd, args, { ...HIDDEN, ...opts });
 }
 
 /**
@@ -82,7 +88,7 @@ export function run(cmd, args, { input = null, timeoutMs = 30_000, env = process
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(cmd, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawn(cmd, args, { ...HIDDEN, env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (err) {
       resolve({ code: -1, signal: null, stdout: '', stderr: String(err), timedOut: false });
       return;

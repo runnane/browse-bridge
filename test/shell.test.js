@@ -7,7 +7,7 @@ import { inflateSync } from 'node:zlib';
 import { iconPng, ICON_STATES, trayIconPng, TRAY_ICON_STATES } from '../src/icons.js';
 import { AGGREGATE } from '../src/core/hosts.js';
 import {
-  MENU_ICON_SIZES, appMenuIconPath, appMenuPath, autostartArgv, autostartPath, desktopEntry, isAppMenuEnabled, isAutostartEnabled, launcherArgv, offersAppMenu,
+  MENU_ICON_SIZES, appMenuIconPath, appMenuPath, autostartArgv, autostartPath, desktopEntry, isAppMenuEnabled, isAutostartEnabled, launcherArgv, loginEntry, offersAppMenu,
   setAppMenu, setAutostart, startsHidden,
 } from '../src/core/autostart.js';
 import { OVERALL } from '../src/core/controller.js';
@@ -132,4 +132,39 @@ test('autostart: the login entry starts hidden; a launch by hand does not', () =
   assert.equal(startsHidden(['electron', '/app', '--hidden']), true);
   assert.equal(startsHidden(['electron', '/app']), false, 'a manual launch shows the window');
   assert.equal(startsHidden(['electron', '/app', '--no-sandbox']), false);
+});
+
+test('windows: the portable exe launches the file the user keeps, the installed app its exe, and neither offers a menu entry (BBR-116)', () => {
+  const platform = 'win32';
+  const temp = 'C:\\Users\\u\\AppData\\Local\\Temp\\nsx1.tmp\\app\\browse-bridge.exe';
+  const kept = 'D:\\My Tools\\browse-bridge-portable-0.4.0-x64.exe';
+  assert.deepEqual(launcherArgv({ packaged: true, execPath: temp, appPath: '', env: { PORTABLE_EXECUTABLE_FILE: kept }, platform }), [kept]);
+  assert.deepEqual(launcherArgv({ packaged: true, execPath: 'C:\\p\\browse-bridge.exe', appPath: '', env: {}, platform }), ['C:\\p\\browse-bridge.exe']);
+  assert.deepEqual(launcherArgv({ packaged: false, execPath: 'C:\\e\\electron.exe', appPath: 'C:\\src', env: {}, platform }), ['C:\\e\\electron.exe', 'C:\\src']);
+  assert.equal(offersAppMenu({ packaged: false, env: {}, platform }), false);
+});
+
+test('windows: start at login is a login item with --hidden, and one switched off in Task Manager reads as off (BBR-116)', () => {
+  const calls = [];
+  let answer = { openAtLogin: true, executableWillLaunchAtLogin: false };
+  const app = { setLoginItemSettings: (o) => calls.push(o), getLoginItemSettings: (o) => { calls.push(o); return answer; } };
+  const entry = loginEntry(app, autostartArgv(['C:\\p\\browse-bridge.exe']), { platform: 'win32' });
+  entry.set(true);
+  entry.set(false);
+  const item = { path: 'C:\\p\\browse-bridge.exe', args: ['--hidden'] };
+  assert.deepEqual(calls, [{ ...item, openAtLogin: true }, { ...item, openAtLogin: false }]);
+  assert.equal(entry.enabled(), false);
+  answer = { openAtLogin: true, executableWillLaunchAtLogin: true };
+  assert.equal(entry.enabled(), true);
+});
+
+test('linux: loginEntry writes and reads the XDG entry, never Electron\'s login item', () => {
+  const env = { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), 'bb-cfg-')) };
+  const entry = loginEntry(null, ['/x/browse-bridge', '--hidden'], { env, platform: 'linux' });
+  assert.equal(entry.enabled(), false);
+  entry.set(true);
+  assert.equal(entry.enabled(), true);
+  assert.match(readFileSync(autostartPath(env), 'utf8'), /^Exec=\/x\/browse-bridge --hidden$/m);
+  entry.set(false);
+  assert.equal(entry.enabled(), false);
 });
