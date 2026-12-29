@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { normalizeConfig } from '../src/core/config.js';
-import { controlPath } from '../src/core/exec.js';
+import { controlPath, sshCommandArgs } from '../src/core/exec.js';
 import { MAX_CONTROL_PATH, chooseControlDir } from '../src/core/controldir.js';
 
 const cfg = normalizeConfig({ host: 'jon@dev004', sshOptions: ['Port=2222'] });
@@ -39,4 +39,10 @@ test('controlPath: the name is stable per host and options, and differs when the
   const other = normalizeConfig({ host: 'jon@dev004', sshOptions: ['Port=2223'] });
   assert.equal(controlPath(cfg, '/d'), controlPath(cfg, '/d'));
   assert.notEqual(controlPath(cfg, '/d'), controlPath(other, '/d'));
+});
+
+test('controlDir: none on Windows, whose ssh has no ControlMaster, so no call carries a ControlPath (BBR-116)', () => {
+  const dir = chooseControlDir({ configDir: mkdtempSync(join(tmpdir(), 'bb-cfg-')), env: {}, platform: 'win32' });
+  assert.equal(dir, null);
+  assert.doesNotMatch(sshCommandArgs(cfg, 'true', dir).join(' '), /Control(Master|Path|Persist)/);
 });

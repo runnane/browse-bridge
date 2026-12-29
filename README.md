@@ -119,7 +119,7 @@ the link (which browse itself does not encrypt) rides inside SSH.
   log file, Start at login, Help, About browse-bridge… and Quit stay top level. Every control is in the
   menu (Linux tray clicks are unreliable). Desktop notification, naming the
   host, when a host connects or disconnects. Optional start at login (XDG
-  autostart, which Plasma reads), in the tray menu and on the General page.
+  autostart, which Plasma reads; a login item on Windows), in the tray menu and on the General page.
 
 - **Help and About:** **Help** (toolbar, tray, or <kbd>F1</kbd>) explains first
   run, several hosts, every state and the shortcuts. **About** shows the running
@@ -167,6 +167,27 @@ and no Node. To add it to the application menu, tick **Show in application
 menu** on the General page. Keep the file where it is: autostart and the menu
 entry name its path. It updates itself (see Updating).
 
+### Windows (x64)
+
+Two files on the latest
+[GitHub release](https://github.com/runnane/browse-bridge/releases/latest):
+
+- `browse-bridge-setup-<version>-x64.exe` installs for your user only, with no
+  administrator prompt, adds a Start menu shortcut and updates itself.
+- `browse-bridge-portable-<version>-x64.exe` runs without installing. It says
+  when a newer release exists, but you download that one yourself. Start at
+  login names this file, so tick it again if you move or replace the file.
+
+Neither is code signed, so SmartScreen may warn on the first run: check the
+file against `SHA256SUMS` (`Get-FileHash <file>` in PowerShell), then choose
+**More info**, **Run anyway**.
+
+The app uses the OpenSSH client Windows ships (`ssh` in a terminal must work)
+and your keys and `config` in `%USERPROFILE%\.ssh`. That client cannot share
+one connection between calls, so every status poll logs in anew; raise
+**Status poll interval** if that is too much for the host. `config.json` and
+the logs are in `%APPDATA%\browse-bridge`.
+
 ### From a source checkout (development)
 
 Requires Node ≥ 22 (npm or pnpm both work).
@@ -190,6 +211,9 @@ fetches it on first launch (one-off, ~100 MB).
 
 One setting, **Check for updates** (General; on by default), governs both
 install kinds.
+
+**The Windows installer** build follows the same steps as the AppImage below;
+the portable exe only shows the notice.
 
 **The AppImage** checks GitHub Releases at start-up and once a day. A newer
 release shows as **Update available: browse-bridge X.Y.Z** in the status bar,
@@ -334,7 +358,7 @@ App-wide (the **General** page, below the host list):
 | `checkUpdates` | true | General | check daily whether origin has a newer browse-bridge (see Updating) and whether the npm registry has a newer browse; saves on tick, reconnects no host |
 
 Start at login is on the General page too. It is not a config key: it is the
-XDG autostart entry, and it saves as soon as you tick it.
+XDG autostart entry (on Windows, a login item), and it saves as soon as you tick it.
 
 **Show in application menu** (General, source installs only) writes
 `$XDG_DATA_HOME/applications/browse-bridge.desktop` (`~/.local/share/applications/`
@@ -454,11 +478,17 @@ the same policy as `bin/browse-bridge`. It uses the static AppImage runtime,
 so it needs FUSE 3's `fusermount3` but not libfuse2 (absent from a default
 Ubuntu 24.04). Without FUSE at all, run it with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
+### Build the Windows exes
+
+`pnpm run dist:win`, on Windows, writes the setup and portable exes to `dist/`.
+`release.yml` does the same on a Windows runner.
+
 ### Cutting a release
 
 A release is a `v*` tag pushed to `main`. The tag push, and nothing else,
-builds the AppImage, smokes it headlessly, and publishes it to GitHub Releases
-with `latest-linux.yml` (the updater's feed) and `SHA256SUMS`
+builds the AppImage and the two Windows exes, runs each, and publishes them to
+GitHub Releases with `latest-linux.yml` and `latest.yml` (the updater's feeds)
+and `SHA256SUMS`
 (`.github/workflows/release.yml`). `main` takes no direct pushes, so the
 version bump is an ordinary PR and the tag comes after it merges. The workflow
 refuses a tag whose commit is not an ancestor of `origin/main`:

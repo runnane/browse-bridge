@@ -1,5 +1,6 @@
 /**
- * Updates for a packaged build, the AppImage (BBR-73). electron-updater does
+ * Updates for a packaged build: the AppImage (BBR-73) and the Windows installer
+ * (BBR-116; the portable exe is only told of a newer release, see `portable`). electron-updater does
  * the network and the install; this module owns the policy, and takes the
  * updater injected, so the tests drive a fake and never import Electron:
  *
@@ -23,6 +24,7 @@
  * properties (setFeedURL() only for the test feed).
  */
 import { spawn as nodeSpawn } from 'node:child_process';
+import { isPortableExe } from './autostart.js';
 import { UPDATE_CHECK_INTERVAL_MS, scrubLine } from './updater.js';
 
 /** Test-only: a loopback `generic` feed instead of GitHub Releases. The release build never sets it. */
@@ -174,11 +176,18 @@ export class PackagedUpdates {
     updater, logger, env = process.env, intervalMs = UPDATE_CHECK_INTERVAL_MS,
     timers = { setInterval, clearInterval }, now = () => new Date(),
     onChange = () => {}, onDownloaded = () => {}, onPathChanged = () => {}, spawn = nodeSpawn,
+    platform = process.platform,
   }) {
     this.updater = updater;
     this.spawn = spawn;
     this.logger = logger;
     this.env = env;
+    this.platform = platform;
+    /**
+     * The Windows portable exe cannot replace itself, and electron-updater would install the
+     * setup exe beside it instead: so it checks, says so, and never downloads or installs.
+     */
+    this.portable = isPortableExe({ env, platform });
     this.intervalMs = intervalMs;
     this.timers = timers;
     this.now = now;
@@ -243,7 +252,7 @@ export class PackagedUpdates {
       return;
     }
     this.enabled = Boolean(enabled);
-    this.updater.autoInstallOnAppQuit = this.enabled;
+    this.updater.autoInstallOnAppQuit = this.enabled && !this.portable;
     if (!this.enabled) {
       if (this.result?.downloaded) this.logger.info(LOG_SOURCE, `checking for updates is off: the downloaded browse-bridge ${this.result.version} is not installed on quit`);
       this.result = null;
@@ -290,6 +299,12 @@ export class PackagedUpdates {
     if (!this.enabled) return;
     const version = info?.version ?? '?';
     this.result = { status: 'available', kind: 'release', version, downloaded: false, checkedAt: this.now().toISOString() };
+    if (this.portable) {
+      this.result.manual = true;
+      this.logger.info(LOG_SOURCE, `update available: browse-bridge ${version}; the portable exe does not update itself`);
+      this.onChange();
+      return;
+    }
     this.logger.info(LOG_SOURCE, `update available: browse-bridge ${version}; downloading it, to install when browse-bridge quits`);
     this.downloading = true;
     this.onChange();
@@ -353,6 +368,10 @@ export class PackagedUpdates {
    * it reads the flag at quit time. The single-instance lock is released just
    * before the spawn (`releaseLock`), or the new instance could find this one
    * still holding it and exit.
+   *
+   * On Windows (BBR-116) none of that applies: electron-updater starts the downloaded
+   * installer, which waits for this process to exit, replaces the files and, told
+   * isForceRunAfter, starts the app again. So there it is install(true, true) and no spawn.
    */
   async installNow({ quit, onQuit, releaseLock = () => {} }) {
     if (this.updating) throw new Error('An update is already being installed.');
@@ -377,15 +396,20 @@ export class PackagedUpdates {
     } catch (err) {
       this.logger.warn(LOG_SOURCE, `could not release the single-instance lock: ${updateFailure(err)}`);
     }
+    const installerRestarts = this.platform === 'win32';
     let installed = false;
     try {
-      // isSilent, no isForceRunAfter: electron-updater returns false (and emits 'error') rather than throw.
-      installed = this.updater.install(true, false) === true;
+      // isSilent; isForceRunAfter only on Windows. electron-updater returns false (and emits 'error') rather than throw.
+      installed = this.updater.install(true, installerRestarts) === true;
     } catch (err) {
       this.#failed(err);
     }
     if (!installed) {
       this.logger.error(LOG_SOURCE, `browse-bridge ${version} was not installed, and nothing restarts: start browse-bridge again by hand`);
+      return;
+    }
+    if (installerRestarts) {
+      this.logger.info(LOG_SOURCE, `the browse-bridge ${version} installer is running; it starts browse-bridge again`);
       return;
     }
     // appimage-filename-updated fired during install() when the file was renamed; otherwise it overwrote $APPIMAGE.

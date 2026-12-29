@@ -31,10 +31,13 @@ function usable(dir, uid) {
  * The first usable, short-enough directory of: `$XDG_RUNTIME_DIR/browse-bridge` (short, per user,
  * cleared at logout), `<configDir>/ssh` when it fits, then `<tmp>/browse-bridge-<uid>`.
  * Falls back to the last candidate if none could be created, so the ssh error names a real path.
+ * Null on Windows (BBR-116): its OpenSSH has no ControlMaster, and every call given a ControlPath
+ * fails there. Without a directory each call simply opens its own connection.
  */
 export function chooseControlDir({
-  configDir, env = process.env, uid = process.getuid?.(), tmp = '/tmp',
+  configDir, env = process.env, uid = process.getuid?.(), tmp = '/tmp', platform = process.platform,
 } = {}) {
+  if (platform === 'win32') return null;
   const candidates = [];
   if (env.XDG_RUNTIME_DIR && env.XDG_RUNTIME_DIR.startsWith('/')) candidates.push(join(env.XDG_RUNTIME_DIR, 'browse-bridge'));
   if (configDir) candidates.push(join(configDir, 'ssh'));

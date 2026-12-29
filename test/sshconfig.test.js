@@ -135,3 +135,8 @@ test('ssh config: the real reader on a throwaway home, and no config file is no 
   assert.deepEqual(fsReader.glob(join(home, 'nope', '*.conf')), []);
   assert.equal(fsReader.read(join(home, 'nope')), null);
 });
+
+test('sshconfig: a Windows drive path in an Include is absolute (BBR-116)', () => {
+  assert.equal(includePath('C:/ssh/extra.conf', 'C:\\Users\\u'), 'C:/ssh/extra.conf');
+  assert.equal(includePath('config.d/*', 'C:\\Users\\u'), 'C:\\Users\\u/.ssh/config.d/*');
+});

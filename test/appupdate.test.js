@@ -517,3 +517,28 @@ test('appupdate: the release smoke refuses an AppImage whose About says the upda
   assert.equal(broken.ok, false);
   assert.deepEqual(broken.problems, [`dialogs.about says ${UPDATER_LOAD_FAILED}`]);
 });
+
+// ---------- Windows (BBR-116) ----------
+
+test('appupdate: on Windows Update and Restart lets the installer start the app again, and spawns nothing itself', async () => {
+  const { pu, updater, lines, q, order, spawned } = await downloadedRun({ env: {}, platform: 'win32' });
+  await pu.installNow({ onQuit: q.onQuit, releaseLock: q.releaseLock, quit: q.quit });
+  assert.deepEqual(updater.calls.install, [[true, true]]);
+  assert.deepEqual(order, ['quit', 'updater-quit-handler', 'app-quit-handler', 'release-lock', 'install(true, true)']);
+  assert.equal(spawned.length, 0);
+  assert.ok(!lines().some((l) => l.startsWith('error')), lines().join('\n'));
+});
+
+test('appupdate: the Windows portable exe says a newer release exists, and never downloads or installs it', async () => {
+  const { pu, updater } = make({ env: { PORTABLE_EXECUTABLE_FILE: 'D:\\browse-bridge-portable-0.1.0-x64.exe' }, platform: 'win32' });
+  pu.follow(true);
+  await settle();
+  assert.equal(updater.calls.checkForUpdates, 1);
+  assert.equal(updater.calls.downloadUpdate, 0);
+  assert.equal(updater.autoInstallOnAppQuit, false);
+  const s = updateSummary(pu.view());
+  assert.equal(s.line, 'Update available: browse-bridge 0.2.0');
+  assert.match(s.detail, /portable exe does not update itself/);
+  assert.equal(s.canUpdate, false);
+  assert.equal(s.canCheck, true);
+});

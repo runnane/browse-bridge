@@ -61,20 +61,33 @@ export function desktopEntry(execArgv, { menu = false } = {}) {
  * `/tmp/.mount_*` mount, gone after the next launch. Any other packaged build
  * runs its `execPath`. `packaged` is checked first, so a source run started
  * from inside some other AppImage (which inherits `$APPIMAGE`) still names the
- * checkout.
+ * checkout. On Windows (BBR-116) the portable exe unpacks to a temporary
+ * directory on every launch, so it runs $PORTABLE_EXECUTABLE_FILE, the file the
+ * user keeps; a source run there has no shell launcher and runs Electron itself.
  */
-export function launcherArgv({ packaged, execPath, appPath, env = process.env }) {
+export function launcherArgv({ packaged, execPath, appPath, env = process.env, platform = process.platform }) {
+  if (platform === 'win32') {
+    if (!packaged) return [execPath, appPath];
+    return [isPortableExe({ env, platform }) ? env.PORTABLE_EXECUTABLE_FILE : execPath];
+  }
   if (!packaged) return [join(appPath, 'bin', 'browse-bridge')];
   if (env.APPIMAGE) return [env.APPIMAGE];
   return [execPath];
+}
+
+/** Running as the Windows portable exe? Its launcher sets PORTABLE_EXECUTABLE_FILE to its own path. */
+export function isPortableExe({ env = process.env, platform = process.platform } = {}) {
+  return platform === 'win32' && Boolean(env.PORTABLE_EXECUTABLE_FILE);
 }
 
 /**
  * Whether the app offers to write its own application-menu entry. A source
  * checkout and an AppImage install none by themselves; a build installed by a
  * package manager ships its own, so it is not offered there.
+ * Nor on Windows, where the installer makes the Start menu shortcut.
  */
-export function offersAppMenu({ packaged, env = process.env }) {
+export function offersAppMenu({ packaged, env = process.env, platform = process.platform }) {
+  if (platform === 'win32') return false;
   return !packaged || Boolean(env.APPIMAGE);
 }
 
@@ -128,4 +141,21 @@ export function setAppMenu(enabled, launcher, env = process.env) {
     writeFileSync(icons[i], iconPng('ready', size));
   }
   return writeEntry(path, desktopEntry(launcher, { menu: true }));
+}
+
+/**
+ * Start at login, for main.js: the XDG entry on Linux, Electron's login item (the user's
+ * Run registry key) on Windows (BBR-116). `argv` is autostartArgv's. On Windows `enabled`
+ * reads executableWillLaunchAtLogin, which is false when the user switched the entry off
+ * in Task Manager, so the start-up refresh never switches it back on.
+ */
+export function loginEntry(app, argv, { env = process.env, platform = process.platform } = {}) {
+  if (platform !== 'win32') {
+    return { enabled: () => isAutostartEnabled(env), set: (on) => { setAutostart(on, argv, env); } };
+  }
+  const item = { path: argv[0], args: argv.slice(1) };
+  return {
+    enabled: () => Boolean(app.getLoginItemSettings(item).executableWillLaunchAtLogin),
+    set: (on) => { app.setLoginItemSettings({ ...item, openAtLogin: Boolean(on) }); },
+  };
 }

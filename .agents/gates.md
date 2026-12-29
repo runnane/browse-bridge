@@ -235,6 +235,15 @@ signal that pid. Never kill by name. A leaked ssh ControlMaster shows up as
 - **The real dev004 tunnel and real Edge pairing.** Neither is reachable from
   the dev box. The owner verifies those.
 
+- **Windows** (BBR-116). `npm run gates` runs on Linux only and tests the
+  Windows branches with an injected `platform`. What runs on Windows is
+  `release.yml`'s `build-windows` job: `scripts/windows-ssh-check.js` (the
+  app's ssh argv and tunnel through Windows' own `ssh.exe`) and
+  `scripts/windows-smoke.js` (portable render, silent install, start with the
+  tray, login item, update on quit from a loopback feed, uninstall). A PR that
+  changes only `src/` does not trigger it. Nobody looks at the tray icon or a
+  notification there, and pairing a real browser is not covered.
+
 ## A virtual Plasma session (BBR-81)
 
 A box with Plasma 6 installed but no display can run the real KWin, plasmashell
@@ -405,12 +414,12 @@ above whenever the renderer loads.
   of browse is classifier-refused in some sessions (table above). A local run
   without `BROWSE_BIN` is still worth doing first, and must say that two tests
   skipped.
-- **`release.yml`** runs the gates again, builds the AppImage and smokes it
-  headlessly, then downloads the uploaded release files and checks them
+- **`release.yml`** runs the gates again, builds the AppImage and the Windows
+  exes and smokes them, then downloads the uploaded release files and checks them
   against `SHA256SUMS` (`verify-release-files`, BBR-112), so the
   upload-artifact/download-artifact pair is proven before any tag. On a PR it
   is a **dry run**, triggered only when the PR touches the workflow files,
-  `scripts/`, `package.json` or the lockfile; it never publishes. A Dependabot
+  `scripts/`, `build/`, `package.json` or the lockfile; it never publishes. A Dependabot
   bump of either artifact action touches the workflow, so its PR runs that
   round trip. On a pushed `v*` tag it publishes to GitHub Releases. A tag is
   never pushed as part of an issue's PR (AGENTS.md).
