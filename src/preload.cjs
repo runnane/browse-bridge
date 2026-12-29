@@ -5,9 +5,9 @@ const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('bridge', {
   // { overall, label, hosts: [per-host snapshot, …], configFailure: null | { path, message, backup, backupError },
-  //   app: { pollSeconds, browseVersion, checkUpdates, configPath },
+  //   app: { pollSeconds, checkUpdates, configPath },
   //   update: { line, detail, subjects, canUpdate, canCheck, busy } (core/updater.js updateSummary),
-  //   browse: { line, detail, latest, newer, tested, pin, canCheck, checking } (core/browseversion.js browseUpstreamSummary) }
+  //   browse: { detail, latest, canCheck, checking } (core/browseversion.js browseUpstreamSummary) }
   state: invoke('state'),
   // BBR-43: check for a newer browse-bridge now; fast-forward, install if needed and restart. Each resolves to `update` above.
   checkForUpdates: invoke('checkForUpdates'),
@@ -24,7 +24,7 @@ contextBridge.exposeInMainWorld('bridge', {
   log: invoke('log'),
   // The running version, "0.1.0+3 1b86d65" (core/version.js), for the status bar.
   version: invoke('version'),
-  // The About dialog's data: { name, version, description, browseVersion, license, links: [{ key, label, url }] } (core/about.js).
+  // The About dialog's data: { name, version, description, license, links: [{ key, label, url }] } (core/about.js).
   about: invoke('about'),
   // Open a link by its key in core/about.js's LINKS, in the system browser; any other key is refused in main.
   openLink: invoke('openLink'),

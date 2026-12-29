@@ -39,20 +39,14 @@ test('config: ports validated, defaults applied, round-trips through disk', () =
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { hosts: [{ id: 'host-1', host: 'dev004', localAddress: '127.0.0.7', remotePort: 20000 }] }, 'only non-defaults are stored');
 });
 
-test('config: an older default pin stored by a previous release is dropped; a deliberate pin is kept', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bb-pin-'));
-  const path = join(dir, 'config.json');
-  writeFileSync(path, JSON.stringify({ host: 'dev004', browseVersion: '0.1.3', localPort: 19988 }));
-  assert.equal(loadConfig(path).browseVersion, DEFAULTS.browseVersion);
-  writeFileSync(path, JSON.stringify({ browseVersion: '0.1.3', hosts: [{ id: 'a', host: 'dev004' }] }));
-  assert.equal(loadConfig(path).browseVersion, DEFAULTS.browseVersion, 'also in the host-list shape');
-  assert.equal(DEFAULTS.browseVersion, '0.1.5');
-  writeFileSync(path, JSON.stringify({ host: 'dev004', browseVersion: '0.1.4' }));
-  assert.equal(loadConfig(path).browseVersion, '0.1.5', '0.1.4 was the previous default pin and moves with the pin');
-  writeFileSync(path, JSON.stringify({ browseVersion: '0.1.4', hosts: [{ id: 'a', host: 'dev004' }] }));
-  assert.equal(loadConfig(path).browseVersion, '0.1.5', '0.1.4 moves in the host-list shape too');
-  writeFileSync(path, JSON.stringify({ host: 'dev004', browseVersion: '0.1.2' }));
-  assert.equal(loadConfig(path).browseVersion, '0.1.2');
+test('config: a browse pin or per-host override an earlier release stored is ignored, and gone at the next save (BBR-113)', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'bb-pin-')), 'config.json');
+  writeFileSync(path, JSON.stringify({ browseVersion: '0.1.4', hosts: [{ id: 'a', host: 'dev004', browseVersion: '0.1.5' }] }));
+  const app = loadConfig(path);
+  assert.equal('browseVersion' in app, false);
+  assert.equal('browseVersion' in app.hosts[0], false);
+  saveConfig(path, app);
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { hosts: [{ id: 'a', host: 'dev004' }] });
 });
 
 test('log: a pairing code never reaches the file or the ring', () => {

@@ -13,10 +13,10 @@ const snap = (id, name, host, extra = {}) => ({
   tunnel: { state: 'retrying', detail: `ssh: connect to host ${BARE} port 22: Connection refused` },
   status: { relayVersion: '0.1.3', relayRunning: true, relayPort: 19988, extensionConnected: false, pairingState: 'unpaired', browsers: 0, tabs: 0, autoUpdate: 'on' },
   statusError: `Permission denied (publickey) for ${DEST}, pair with ${CODE}`,
-  warnings: [`browse 0.1.3 running on ${BARE}, 0.1.4 pinned`, `auto-update is on, ${name} needs setup`],
+  warnings: [`Upgrade to browse 0.1.4 on ${BARE} did not verify`, `auto-update is on, ${name} needs setup`],
   config: {
     id, name, host, transport: 'ssh', localAddress: '127.0.0.1', innerPort: 19989, remotePort: 19988,
-    remoteBrowse: '$HOME/.local/bin/browse', browseVersion: '0.1.4', autoConnect: true, countActions: false,
+    remoteBrowse: '$HOME/.local/bin/browse', previousBrowseVersion: '0.1.2', autoConnect: true, countActions: false,
     sshOptions: [`IdentityFile=${HOME}/.ssh/id_build`, `ProxyJump=bastion.corp.example`],
   },
   ...extra,
@@ -25,7 +25,6 @@ const snap = (id, name, host, extra = {}) => ({
 const inputs = (extra = {}) => ({
   version: '0.1.0+3 1b86d65',
   runtime: { electron: '45.3.4', chrome: '140.0.0', node: '24.1.0', os: '6.8.0', session: 'wayland' },
-  pinned: '0.1.4',
   hosts: [snap('buildbox', 'Build box', DEST), snap('second', 'Second', 'bob@other.example')],
   // Raw entries, as if the Logger's own redaction had not run, so the bundle's is what is under test.
   log: [
@@ -55,7 +54,7 @@ test('diagnostics: hosts are numbered the same way in config, snapshot, warnings
   assert.match(text, /### host-2\n/);
   assert.match(text, /connect to host host-1 port 22/); // tunnel detail
   assert.match(text, /Permission denied \(publickey\) for host-1, pair with \*\*\*\*-\*\*\*\*/); // statusError
-  assert.match(text, /browse 0\.1\.3 running on host-1, 0\.1\.4 pinned/); // warning
+  assert.match(text, /Upgrade to browse 0\.1\.4 on host-1 did not verify/); // warning
   assert.match(text, /host-1 needs setup/); // a name inside a warning
   assert.match(text, /\[host-1\/tunnel\] ssh -N host-1 up/); // log line and its host tag
   assert.match(text, /"host": "host-2"/);
@@ -71,13 +70,12 @@ test('diagnostics: hideHostNames false keeps the names and options, and still re
   assert.ok(!text.includes(CODE), 'the pairing code is redacted either way');
 });
 
-test('diagnostics: version info, pin, relay version and the last 100 log lines', () => {
+test('diagnostics: version info, relay version and the last 100 log lines', () => {
   const log = Array.from({ length: 150 }, (_, i) => ({ ts: 't', level: 'info', source: 'app', message: `line ${i}` }));
   const text = buildDiagnostics(inputs({ log }));
   assert.match(text, /app: 0\.1\.0\+3 1b86d65/);
   assert.match(text, /Electron 45\.3\.4, Chromium 140\.0\.0, Node 24\.1\.0/);
   assert.match(text, /session: wayland/);
-  assert.match(text, /pinned browse: 0\.1\.4/);
   assert.match(text, /relay version: 0\.1\.3/);
   assert.ok(text.includes('line 149') && text.includes('line 50') && !text.includes('line 49\n'));
 });

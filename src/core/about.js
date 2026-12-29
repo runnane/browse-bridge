@@ -5,7 +5,6 @@
  * a URL, `constructor`, anything not a string — opens nothing, so a page
  * that went wrong still cannot send the user anywhere this file does not name.
  */
-import { PINNED_BROWSE_VERSION } from './config.js';
 
 export const REPO_URL = 'https://github.com/runnane/browse-bridge';
 
@@ -35,7 +34,6 @@ export function aboutInfo({ version = '' } = {}) {
     name: 'browse-bridge',
     version: version || 'unknown',
     description: 'Lets AI agents on a remote dev host drive the browser on this machine, through browse over an SSH tunnel.',
-    browseVersion: PINNED_BROWSE_VERSION,
     license: 'MIT',
     links: Object.entries(LINKS).map(([key, { label, url }]) => ({ key, label, url })),
   };

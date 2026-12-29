@@ -1,14 +1,15 @@
 import { EventEmitter } from 'node:events';
-import { hostConfig, normalizeAppConfig, withAppEdits, withHostAdded, withHostBrowseVersion, withHostEdits, withHostRemoved } from './config.js';
+import { hostConfig, normalizeAppConfig, withAppEdits, withHostAdded, withHostEdits, withHostRemoved, withPreviousBrowse } from './config.js';
 
 /**
  * What a controller is rebuilt for: its effective config without the poll
- * interval, which it reads at each poll, and without the browse versions
- * (BBR-41), which only setup and the warnings read: an Upgrade must not drop
- * the tunnel it is about to verify through.
+ * interval, which it reads at each poll, and without the version Roll back
+ * returns to (BBR-113): an Upgrade must not drop the tunnel it is about to
+ * verify through.
  */
-const restartKey = (cfg) => JSON.stringify({ ...cfg, pollSeconds: undefined, browseVersion: undefined, pinnedBrowseVersion: undefined });
-const versionKey = (cfg) => `${cfg.browseVersion} ${cfg.pinnedBrowseVersion}`;
+const restartKey = (cfg) => JSON.stringify({ ...cfg, pollSeconds: undefined, previousBrowseVersion: undefined });
+const versionKey = (cfg) => cfg.previousBrowseVersion ?? '';
+import { isStableVersion } from './browseversion.js';
 import { Controller } from './controller.js';
 
 /**
@@ -52,7 +53,6 @@ export function aggregateState(snaps) {
 export const HOST_ACTIONS = Object.freeze({
   connect: (ctl) => ctl.connect(),
   disconnect: (ctl) => ctl.disconnect(),
-  setup: (ctl) => ctl.setupRemote(),
   pair: (ctl) => ctl.pair(),
   startRelay: (ctl) => ctl.startRelay(),
   relayLog: (ctl) => ctl.relayLog(200),
@@ -205,31 +205,67 @@ export class HostManager extends EventEmitter {
    * Replace app-wide settings (from the window's General page), persist with
    * `save` and apply. Only APP_EDITABLE_KEYS are taken. A new poll interval
    * restarts no tunnel, and neither does checkUpdates (BBR-43), which no host
-   * carries. Returns { pollSeconds, browseVersion, checkUpdates }.
+   * carries. Returns { pollSeconds, checkUpdates }.
    */
   async editApp(fields, save = normalizeAppConfig) {
     await this.queue;
     const clean = save(withAppEdits(this.config, fields));
     await this.apply(clean);
-    return { pollSeconds: clean.pollSeconds, browseVersion: clean.browseVersion, checkUpdates: clean.checkUpdates };
+    return { pollSeconds: clean.pollSeconds, checkUpdates: clean.checkUpdates };
+  }
+
+  /**
+   * Remember what host `id` runs now as the version Roll back returns to,
+   * before `version` is installed over it. Unchanged when the host already
+   * runs `version` (a retry), or its version is unknown or not a stable one.
+   */
+  async rememberBrowse(id, version, save) {
+    const running = this.controller(id).status?.relayVersion;
+    if (!isStableVersion(running) || running === version || running === this.controller(id).cfg.previousBrowseVersion) return;
+    await this.apply(save(withPreviousBrowse(this.config, id, running)));
+  }
+
+  /**
+   * Set Up Host (BBR-113): ask `readLatest` (checkLatestBrowse) for the newest
+   * stable browse now, never an earlier answer, then install and verify it on
+   * host `id`. A registry that could not be read is a problem and touches
+   * nothing on the remote. Resolves with setupRemote's result.
+   */
+  async setup(id, readLatest, save = normalizeAppConfig) {
+    await this.queue;
+    const ctl = this.controller(id);
+    if (ctl.busy) throw new Error(`busy: ${ctl.busy}`);
+    const latest = await readLatest();
+    if (latest.status !== 'ok') {
+      const problem = `the newest browse could not be looked up: ${latest.reason}`;
+      ctl.logger.error('setup', problem);
+      return { ok: false, problems: [problem], steps: {}, version: null };
+    }
+    if (ctl.managesBrowse) await this.rememberBrowse(id, latest.latest, save);
+    return this.controller(id).setupRemote(latest.latest);
   }
 
   /**
    * Upgrade browse on host `id` to `version`, or Roll back (`version` null) to
-   * the app's pin (BBR-41). The host's browse version is saved first, so Set Up
-   * Host, the warnings and a retry all aim at the version chosen, and an
-   * unreadable config refuses before the remote is touched. Then setup runs
-   * with it and verifies at the receiver (Controller.changeBrowse). A busy host
-   * is refused before anything is saved. The tunnel is not restarted.
+   * the one it ran before its last install (BBR-41, BBR-113). An Upgrade saves
+   * the version it replaces first, so an unreadable config refuses before the
+   * remote is touched; a Roll back that verified forgets it. A busy host is
+   * refused before anything is saved. The tunnel is not restarted.
    * Resolves with changeBrowse's result.
    */
   async changeBrowse(id, version, save = normalizeAppConfig) {
     await this.queue;
     const ctl = this.controller(id);
     if (ctl.busy) throw new Error(`busy: ${ctl.busy}`);
-    const clean = save(withHostBrowseVersion(this.config, id, version));
-    await this.apply(clean);
-    return this.controller(id).changeBrowse(version ? 'upgrade' : 'rollback');
+    if (version) {
+      await this.rememberBrowse(id, version, save);
+      return this.controller(id).changeBrowse('upgrade', version);
+    }
+    const previous = ctl.cfg.previousBrowseVersion;
+    if (!previous) throw new Error('This host has no earlier browse version to roll back to.');
+    const res = await ctl.changeBrowse('rollback', previous);
+    if (res.ok) await this.apply(save(withPreviousBrowse(this.config, id, null)));
+    return res;
   }
 
   /** Remove one host: its controller is disconnected and dropped. The last host is refused. */

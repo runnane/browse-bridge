@@ -62,7 +62,7 @@ export class Controller extends EventEmitter {
     this.sleep = sleep;
     /**
      * The last Upgrade or Roll back on this host (BBR-41), or null:
-     * { action: 'upgrade' | 'rollback', version, pin, ok, problems, notes, at }.
+     * { action: 'upgrade' | 'rollback', version, ok, problems, notes, at }.
      * A failed one stays a warning until a later setup of this host verifies.
      */
     this.browseChange = null;
@@ -96,6 +96,11 @@ export class Controller extends EventEmitter {
 
   get configured() {
     return this.cfg.transport === 'local' || Boolean(this.cfg.host);
+  }
+
+  /** Whether browse is at the path Set Up Host installs to; anywhere else it is the user's own. */
+  get managesBrowse() {
+    return ['$HOME/.local/bin/browse', '~/.local/bin/browse'].includes(this.cfg.remoteBrowse);
   }
 
   transport() {
@@ -332,27 +337,22 @@ export class Controller extends EventEmitter {
 
   /**
    * The warnings for a status summary (null when none was read), plus a failed
-   * Upgrade or Roll back. The expected version is the host's own (BBR-41):
-   * its override when it has one, else the app's pin.
+   * Upgrade or Roll back. Which browse version runs is no warning (BBR-113).
    */
   statusWarnings(s) {
     const w = [];
-    const want = this.cfg.browseVersion;
-    const pin = this.cfg.pinnedBrowseVersion ?? want;
     if (s && s.autoUpdate !== 'off') w.push(`auto-update is ${s.autoUpdate ?? 'unmeasured'} — click "${SETUP_LABEL}"`);
-    if (s?.relayVersion && s.relayVersion !== want) {
-      w.push(want === pin ? `browse ${s.relayVersion} running, ${want} pinned` : `browse ${s.relayVersion} running, ${want} set for this host (the app pins ${pin})`);
-    }
     const c = this.browseChange;
     if (c && !c.ok) {
       const what = c.action === 'rollback' ? `Roll back to browse ${c.version}` : `Upgrade to browse ${c.version}`;
-      const fix = c.action === 'rollback' ? `click "${SETUP_LABEL}" to try again` : `click "${ROLLBACK_BROWSE_LABEL}" to return to ${c.pin}`;
+      const back = this.cfg.previousBrowseVersion;
+      const fix = c.action === 'upgrade' && back ? `click "${ROLLBACK_BROWSE_LABEL}" to return to ${back}` : `click "${SETUP_LABEL}" to install the newest browse`;
       w.push(`${what} did not verify: ${c.problems.join('; ')} — ${fix}`);
     }
     return w;
   }
 
-  /** Recompute the warnings without a poll: the host's browse version or its last Upgrade changed (BBR-41). */
+  /** Recompute the warnings without a poll: the last Upgrade or Roll back, or the version to roll back to, changed (BBR-41). */
   refreshWarnings() {
     this.warnings = this.statusWarnings(this.status);
   }
@@ -375,7 +375,7 @@ export class Controller extends EventEmitter {
    * { problems, steps }; an empty list is the only "ok". Not busy-guarded:
    * setupRemote and changeBrowse are.
    */
-  async runSetup(version) {
+  async runSetup(version, { allowExternal = false } = {}) {
     this.logger.info('setup', `running setup (browse ${version})`);
     const res = await this.transport().script(SETUP_SCRIPT, [this.cfg.remoteBrowse, version], {
       controlDir: this.controlDir,
@@ -384,25 +384,25 @@ export class Controller extends EventEmitter {
     for (const line of res.stderr.split('\n')) if (line.trim()) this.logger.info('setup', line.trim());
     const parsed = parseSetupOutput(res.stdout);
     if (parsed.installVia) this.logger.info('setup', `installed browse via ${parsed.installVia}${parsed.installSha512 ? `, tarball sha512 ${parsed.installSha512}` : ''}`);
-    const problems = verifySetup(parsed, { version });
+    const problems = verifySetup(parsed, { version, allowExternal });
     if (res.code !== 0) problems.unshift(res.timedOut ? 'setup timed out' : `setup exited ${res.code}: ${res.stdout.split('\n').filter((l) => l && !l.startsWith('@@')).pop() ?? ''}`);
-    return { problems, steps: parsed.steps };
+    return { problems, steps: parsed.steps, installed: parsed.version };
   }
 
   /**
-   * Install this host's browse version (its own, else the pin), turn auto-update off, bind loopback,
-   * restart; verify at the receiver. A clean run also clears a failed Upgrade or Roll back.
+   * Install browse `version` (HostManager.setup passes the newest stable), turn auto-update off, bind
+   * loopback, restart; verify at the receiver. A clean run also clears a failed Upgrade or Roll back.
+   * The result's `version` is what the host reports, which at a path the app does not manage can be another.
    */
-  setupRemote() {
+  setupRemote(version) {
     return this.withBusy('Setting up remote', async () => {
-      const version = this.cfg.browseVersion;
-      const { problems, steps } = await this.runSetup(version);
+      const { problems, steps, installed } = await this.runSetup(version, { allowExternal: true });
       if (problems.length) for (const p of problems) this.logger.error('setup', p);
-      else this.logger.info('setup', `verified: browse ${version}, auto-update off, relay on loopback only`);
+      else this.logger.info('setup', `verified: browse ${installed}, auto-update off, relay on loopback only`);
       if (!problems.length && this.browseChange && !this.browseChange.ok) this.browseChange = null;
       this.refreshWarnings();
       if (this.wanted) this.pollNow();
-      return { ok: problems.length === 0, problems, steps, version };
+      return { ok: problems.length === 0, problems, steps, version: installed ?? version };
     });
   }
 
@@ -455,21 +455,18 @@ export class Controller extends EventEmitter {
 
   /**
    * Upgrade (action 'upgrade') or Roll back ('rollback') browse on this host
-   * (BBR-41): run setup with the host's browse version, which the caller has
-   * already set (HostManager.changeBrowse), then verify at the receiver: the
+   * (BBR-41): run setup with `version`, which HostManager.changeBrowse chose, then verify at the receiver: the
    * version, auto-update off, loopback only, and a status poll that shows the
    * browser reconnecting. Every result goes in this host's log, and the outcome
    * stays in the snapshot (`browseChange`); a failed one is a warning.
    * Resolves with { ok, problems, notes, steps, action, version }.
    */
-  changeBrowse(action) {
+  changeBrowse(action, version) {
     if (action !== 'upgrade' && action !== 'rollback') throw new Error(`no browse change "${action}"`);
     const verb = action === 'rollback' ? 'roll back' : 'upgrade';
     return this.withBusy(action === 'rollback' ? 'Rolling back browse' : 'Upgrading browse', async () => {
-      const version = this.cfg.browseVersion;
-      const pin = this.cfg.pinnedBrowseVersion ?? version;
       const wasConnected = this.wanted && this.status?.extensionConnected === true;
-      this.logger.info('browse', `${verb}: browse ${this.status?.relayVersion ?? '(version unknown)'} → ${version}${version === pin ? ' (the pin)' : ''}`);
+      this.logger.info('browse', `${verb}: browse ${this.status?.relayVersion ?? '(version unknown)'} → ${version}`);
       const { problems, steps } = await this.runSetup(version);
       let notes = [];
       // The status poll runs only after a clean setup: a failed one has already said what is wrong.
@@ -479,7 +476,7 @@ export class Controller extends EventEmitter {
         notes = after.notes;
       }
       const ok = problems.length === 0;
-      this.browseChange = { action, version, pin, ok, problems, notes, at: new Date().toISOString() };
+      this.browseChange = { action, version, ok, problems, notes, at: new Date().toISOString() };
       if (ok) {
         this.logger.info('browse', `${verb} to browse ${version} verified: version, auto-update off, relay on loopback only, ${wasConnected ? 'browser reconnected' : notes[0]}`);
       } else {

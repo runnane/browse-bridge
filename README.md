@@ -34,7 +34,7 @@ the link (which browse itself does not encrypt) rides inside SSH.
 - **Tunnel, kept up:** `ssh -N -L` with `BatchMode`, `ExitOnForwardFailure`,
   keepalives, and reconnect with backoff (1 s → 30 s). Follows the relay if it
   moves port.
-- **Set Up Host:** one button installs browse **pinned** (0.1.5) into
+- **Set Up Host:** one button installs the **newest stable** browse into
   `~/.local` on the remote (no sudo). On Linux (x64 or arm64, glibc or musl)
   it downloads the native binary's tarball from the npm registry with `curl`
   and checks its SHA-512 against the registry's integrity, so the remote
@@ -43,17 +43,15 @@ the link (which browse itself does not encrypt) rides inside SSH.
   stock Alpine needs no bash. It turns auto-update **off** persistently,
   binds the relay to `127.0.0.1`, restarts it — then **verifies at the remote**
   (version, `autoUpdate.effective`, and that the relay port listens on loopback
-  only). Any mismatch shows as a problem, never as success. A host that was
-  upgraded on its own (below) gets its own version instead of the pin.
+  only). Any mismatch shows as a problem, never as success.
 - **A newer browse, one host at a time:** at start-up and once a day (with
   **Check for updates** on in General), and on **Check Now** on the Status
-  tab, the app reads the newest stable `@opencode/browse` from the npm registry
-  and says whether this release was tested with it ("browse 0.1.6 available
-  (not yet tested with this app)"). **Upgrade browse** on a host's Status tab
+  tab, the app reads the newest stable `@opencode/browse` from the npm registry.
+  **Upgrade browse** on a host's Status tab
   runs the same setup with that version on that host only, then verifies there:
   the version, auto-update off, loopback only, and a status poll that shows the
   browser reconnecting (when one was connected before). **Roll back browse**
-  puts the host back on the pin the same way. Every result is written to the
+  puts the host back on the version it ran before its last install, the same way. Every result is written to the
   host's log, and a failed one stays a warning on the host. Nothing upgrades on
   its own: there is no auto-upgrade switch.
 - **Several hosts at once:** the window's **host list** (left) shows every
@@ -65,8 +63,7 @@ the link (which browse itself does not encrypt) rides inside SSH.
   shown next to the field it is about. A host's relay port and remote browse
   path are under **Advanced** in its Settings, collapsed by default.
 - **General:** below the host list, the settings for the whole app. These are
-  start at login, the status poll interval and the pinned browse version, shown
-  read-only (one host can run another version through **Upgrade browse**, above).
+  start at login, the update check and the status poll interval.
   **Open Config File** opens `config.json` for anything else.
 - **Pair browser:** asks the selected host's relay for a one-time code and
   shows it with **that host's** address to enter (`localhost:19988` for the
@@ -106,8 +103,8 @@ the link (which browse itself does not encrypt) rides inside SSH.
   decoded. These are browser commands, not agent tool calls: the agent's
   tool calls go to the relay on the remote host and never cross this tunnel,
   and one tool call (a click, say) is usually several commands. Pairing and
-  keep-alive pings are not counted. If a connection cannot be read (a browse
-  version other than 0.1.5 that compresses or changes its frames, say), the
+  keep-alive pings are not counted. If a connection cannot be read (a newer browse
+  that compresses or changes its frames, say), the
   tab says so rather than showing zero.
 - **Logs:** live in the window, in `~/.config/browse-bridge/logs/app.log`
   (rotated at 1 MB), plus the remote relay log on demand. Each line is tagged
@@ -229,8 +226,8 @@ Use the **plain** host (e.g. `jon@dev004`), not an alias that carries a
    Connection** tries the login and the remote browse before anything is
    saved, and says what to do when ssh refuses. For another host, use
    **Add Host…** under the host list.
-2. **Set Up Host** → expect "Host verified". This installs browse (the pinned
-   version) at `~/.local/bin/browse` on the remote, turns its auto-update off
+2. **Set Up Host** → expect "Host verified". This installs the newest
+   stable browse at `~/.local/bin/browse` on the remote, turns its auto-update off
    and binds its relay to loopback. Nothing else on the remote is changed: it
    does not register browse with any agent (step 6).
 3. Install the **OpenCode Browse** extension in Edge, Chrome or another
@@ -283,7 +280,7 @@ browse's own setup, from the [browse project](https://github.com/anomalyco/brows
 
 Two things differ from the remote setup:
 
-- **Versions are yours.** browse-bridge's pin, auto-update switch and
+- **Versions are yours.** browse-bridge's auto-update switch and
   Upgrade/Roll back apply only to hosts it set up. A local browse follows its
   own update setting (`browse status` shows it; `browse update --mode off`
   turns it off).
@@ -316,8 +313,8 @@ settings:
 }
 ```
 
-Only values that differ from the defaults are stored, so a later default (for
-example a new browse pin) still applies.
+Only values that differ from the defaults are stored, so a later default
+still applies.
 
 If you edit the file by hand and it no longer reads (a JSON typo, an invalid
 value), the app keeps it: it copies the file to
@@ -333,7 +330,6 @@ App-wide (the **General** page, below the host list):
 
 | key | default | in the window | meaning |
 | --- | --- | --- | --- |
-| `browseVersion` | 0.1.5 | General, read-only | pinned version setup installs and checks on every host without its own |
 | `pollSeconds` | 10 | General | status poll interval in seconds (2 to 3600 in the window); a change reconnects no host |
 | `checkUpdates` | true | General | check daily whether origin has a newer browse-bridge (see Updating) and whether the npm registry has a newer browse; saves on tick, reconnects no host |
 
@@ -357,12 +353,12 @@ Per host (each entry in `hosts`):
 | `localAddress` | 127.0.0.1, 127.0.0.2, … | Settings | the extension pairs with `<localAddress>:<relay port>` (127.0.0.1 shows as `localhost`) |
 | `innerPort` | 19989, 19991, … | file only | ssh's forward port on 127.0.0.1 (internal) |
 | `remotePort` | 19988 | Settings → Advanced | relay port until status reports the real one |
-| `remoteBrowse` | `$HOME/.local/bin/browse` | Settings → Advanced | browse on the remote. Set Up Host installs browse only at the default path; anywhere else it must already be the pinned version |
+| `remoteBrowse` | `$HOME/.local/bin/browse` | Settings → Advanced | browse on the remote. Set Up Host installs browse only at the default path; anywhere else it uses the browse that is there, at whatever version |
 | `transport` | `ssh` | Settings → Advanced, read-only | `ssh`. `local` runs a relay on this machine through the app, for the tests and the smoke run only; for an agent on this machine use browse alone ([Local setup](#local-setup-agent-and-browser-on-one-machine)) |
 | `autoConnect` | true | Settings | connect when the app starts |
 | `countActions` | false | Settings | count the commands the relay sends the browser (see above) |
 | `sshOptions` | `[]` | Settings | extra `-o Key=value` options |
-| `browseVersion` | — (the pin) | Status, **Upgrade browse** / **Roll back browse** | this host's own browse version, a stable `x.y.z`; set by Upgrade, removed by Roll back. Set Up Host and the version warning use it instead of the pin. A change reconnects no host |
+| `previousBrowseVersion` | — | Status, **Roll back browse** | the browse this host ran before its last install, a stable `x.y.z`; written by Set Up Host and Upgrade, removed by a verified Roll back |
 
 **Why an address per host, not a port per host:** the browse extension binds
 its pairing proof to the port it dials, and the relay checks it against its own
@@ -409,54 +405,26 @@ on the next Save.
 
 ### Which browse versions work together
 
-The pin today is browse **0.1.5**: Set Up Host installs it on each remote
-host, turns browse's auto-update off, and warns when a host runs anything
-else. The browser extension is not pinned: the Chrome Web Store always serves
-the newest **stable** release (development builds never reach the store). So
-a pinned relay meets an extension that moves on its own. This is why that is
-safe, and how long it stays safe.
+browse-bridge pins no browse version (BBR-113). **Set Up Host** installs the
+newest stable release at the moment you click it, and no version is warned
+about. It turns browse's own auto-update off, so a host changes only when you
+click **Set Up Host**, **Upgrade browse** or **Roll back browse**.
 
-**Compatibility.** The extension and the relay agree on an *extension protocol*
-number; a relay accepts the range MIN..CURRENT and refuses anything outside it
-(the connection closes with code 4003). The pinned relay accepts 3..3. Browse
-0.1.5, the current stable, also speaks 3, with the same pairing scheme
-(`opencode-browser-pairing-v3`), handshake and relay-to-browser frames: 0.1.5
-is a rename of the extension to OpenCode Browse and nothing else. The 0.1.6
-development line changes none of those either. *Evidence:* read from
-upstream's source at each tag (BBR-39); a live run of the store extension
-against the pinned relay is not yet measured (BBR-51).
+**Compatibility.** The browser extension updates itself: the Chrome Web Store
+always serves the newest stable release. The extension and the relay agree on
+an *extension protocol* number, and a relay refuses an extension outside the
+range it accepts (the connection closes with code 4003). So a host left on an
+old browse can one day stop accepting the extension; **Upgrade browse** is the
+fix. browse 0.1.5 to 0.5.3 all speak protocol 3 with the same pairing scheme.
 
-**How far the pin may lag.** The pin may stay behind upstream for as long as
-the newest stable extension's protocol lies inside the pin's MIN..CURRENT
-range and the pairing scheme is unchanged; the age of the pin does not matter.
-Check on every upstream stable release, ideally within about two weeks:
+**If a new browse breaks something here**, **Roll back browse** on the host's
+Status tab returns it to the version it ran before. CI runs the integration
+tests against the newest stable browse on every pull request and once a day.
 
-```bash
-node scripts/check-browse-pin.js   # exit 0: compatible; 1: move the pin; 2: could not check
-```
-
-It compares `protocol.rs` at the pin's tag and the newest stable tag, and
-lists which of the handshake, pairing, protocol and wire files changed, so you
-know what to read. When a stable release raises the protocol above the pin's
-CURRENT, move the pin before that extension reaches the store; otherwise the
-extension is refused and tells the user to update browse. A pin bump is itself
-gated on the integration tests against the real binary (`BROWSE_BIN`, below).
-
-**"browse 0.1.5 is out of date" in the extension.** With auto-update off, the
-relay still checks for releases and tells the extension about newer ones, so
-the extension's settings page shows *"browse 0.1.5 is out of date (… is out).
-Run …"* with an update command (for an npm install, `npm install -g
-@opencode/browse@latest`). **Ignore it.** Running that command on a host
-replaces the pinned version with whatever is newest, which is exactly what the
-pin exists to prevent; the app will then warn that the running version is not
-the pinned one, and Set Up Host puts the pin back. To try a newer browse, use
-**Upgrade browse** on one host's Status tab: it installs the version the app's
-registry check found on that host only and verifies it there, and **Roll back
-browse** returns it to the pin. Updating browse-bridge moves the pin for every
-host once a version is tested (`TESTED_BROWSE_VERSIONS` beside the pin in
-`src/core/config.js`). *Evidence:* the
-notice and its command are read from upstream's source; the live wording and
-where it appears are not yet measured (BBR-51).
+**"browse … is out of date" in the extension.** With auto-update off, the relay
+still tells the extension about newer releases, and the extension's settings
+page shows an update command. Use **Upgrade browse** instead: it installs the
+same release and checks the host afterwards.
 
 ## Development
 
@@ -530,7 +498,7 @@ what browse already does; thanks to its authors for building it.
   OpenCode, Anomaly or the browse project. "browse" and "OpenCode" are used
   only to name the software this app works with; they belong to their owners.
 - **Not bundled.** This repository contains no browse code or assets. **Set Up
-  Host** installs the pinned `@opencode/browse` release from the npm
+  Host** installs the newest stable `@opencode/browse` release from the npm
   registry onto your remote host, and the extension comes from the Chrome Web
   Store; both are distributed by their authors under their own license.
 - **Where to report problems.** Bugs in browse itself (the MCP server, relay,

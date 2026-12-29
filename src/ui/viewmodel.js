@@ -4,7 +4,7 @@
  * module and test/viewmodel.test.js runs it without a display.
  */
 import { PAIR_LABEL, ROLLBACK_BROWSE_LABEL, UPGRADE_BROWSE_LABEL } from '../core/labels.js';
-import { compareVersions, testedText } from '../core/browseversion.js';
+import { compareVersions } from '../core/browseversion.js';
 
 /** Each state has a glyph and a word, so meaning never rides on colour alone. */
 export const GLYPH = Object.freeze({
@@ -389,7 +389,7 @@ export const POLL_SECONDS_MAX = 3600;
 
 /**
  * The General page's form → the app-wide fields IPC sends (only the editable
- * ones: the browse pin is shown, never sent). Returns { fields } or { error, field }.
+ * ones). Returns { fields } or { error, field }.
  */
 export function parseGeneralForm(form) {
   const s = String(form.pollSeconds ?? '').trim();
@@ -402,15 +402,13 @@ export function parseGeneralForm(form) {
 
 /**
  * The General page's read-only lines from the state's `app` block
- * ({ pollSeconds, browseVersion, configPath }): null until main has sent it.
+ * ({ pollSeconds, checkUpdates, configPath }): null until main has sent it.
  */
 export function generalView(app) {
   if (!app) return null;
   return {
     pollSeconds: String(app.pollSeconds),
     checkUpdates: app.checkUpdates !== false,
-    browseVersion: app.browseVersion,
-    pinNote: `Set Up Host installs this version on each host and warns when a host runs another. A new browse-bridge release moves it. One host can try a newer browse first: ${UPGRADE_BROWSE_LABEL} on its Status tab, and ${ROLLBACK_BROWSE_LABEL} puts it back on this version.`,
     configPath: app.configPath,
   };
 }
@@ -436,22 +434,18 @@ export function updateView(update) {
 /**
  * The Status tab's browse block for one host (BBR-41), from its snapshot and
  * the state's `browse` block (core/browseversion.js browseUpstreamSummary):
- *   version   what this host is set to run: the app's pin, or its own version
- *   upstream  what the registry check found ("browse 0.1.6 available (not yet tested with this app). …")
- *   upgrade   { text, note, enabled } when a version newer than this host's is known, else null
- *   rollback  { text, enabled } when the host runs its own version, else null
+ *   upstream  what the registry check found ("browse 0.5.3 is the newest stable release.")
+ *   upgrade   { text, enabled } when a version newer than the one the host runs is known, else null
+ *   rollback  { text, enabled } when the host ran another version before its last install, else null
  *   result    the last Upgrade or Roll back: { kind: ok|bad, text }, or null
  * Nothing can be clicked while the host is busy or has no ssh host.
  */
 export function browseView(snap, upstream) {
-  const cfg = snap?.config ?? {};
-  const version = cfg.browseVersion ?? null;
-  const pin = cfg.pinnedBrowseVersion ?? version;
-  const tested = upstream?.tested ?? [];
-  const own = Boolean(version && pin && version !== pin);
+  const running = snap?.status?.relayVersion ?? null;
+  const previous = snap?.config?.previousBrowseVersion ?? null;
   const idle = Boolean(snap) && snap.overall !== 'unconfigured' && !snap.busy;
   const latest = upstream?.latest ?? null;
-  const upgradeTo = latest && compareVersions(latest, version) === 1 ? latest : null;
+  const upgradeTo = latest && compareVersions(latest, running) === 1 ? latest : null;
   let result = null;
   const c = snap?.browseChange;
   if (c) {
@@ -461,10 +455,9 @@ export function browseView(snap, upstream) {
       : { kind: 'bad', text: `${what} to browse ${c.version} did not verify: ${c.problems.join('; ')}.` };
   }
   return {
-    version: !version ? 'unknown' : own ? `${version}, set for this host (the app pins ${pin}; ${testedText(version, tested)})` : `${version}, the app's pin`,
     upstream: upstream?.detail ?? '',
-    upgrade: upgradeTo ? { text: `${UPGRADE_BROWSE_LABEL} on ${hostTitle(snap)} to ${upgradeTo}`, note: testedText(upgradeTo, tested), enabled: idle } : null,
-    rollback: own ? { text: `${ROLLBACK_BROWSE_LABEL} to ${pin}`, enabled: idle } : null,
+    upgrade: upgradeTo ? { text: `${UPGRADE_BROWSE_LABEL} on ${hostTitle(snap)} to ${upgradeTo}`, enabled: idle } : null,
+    rollback: previous && previous !== running ? { text: `${ROLLBACK_BROWSE_LABEL} to ${previous}`, enabled: idle } : null,
     canCheck: Boolean(upstream?.canCheck),
     result,
   };

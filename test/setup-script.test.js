@@ -30,9 +30,9 @@ after(() => {
   for (const dir of roots) rmSync(dir, { recursive: true, force: true });
 });
 
-const PIN = '0.1.4';
-const metaUrl = (target, pin = PIN) => `https://registry.npmjs.org/@opencode%2fbrowse-${target}/${pin}`;
-const tgzUrl = (target, pin = PIN) => `https://registry.npmjs.org/@opencode/browse-${target}/-/browse-${target}-${pin}.tgz`;
+const WANT = '0.1.4';
+const metaUrl = (target, want = WANT) => `https://registry.npmjs.org/@opencode%2fbrowse-${target}/${want}`;
+const tgzUrl = (target, want = WANT) => `https://registry.npmjs.org/@opencode/browse-${target}/-/browse-${target}-${want}.tgz`;
 
 function real(tool) {
   for (const dir of ['/usr/bin', '/bin', '/usr/local/bin']) if (existsSync(join(dir, tool))) return join(dir, tool);
@@ -84,8 +84,8 @@ const fakeBrowse = (version) => `#!/bin/sh\ncase "$1" in\n  version) echo ${vers
 function makeTarball(root, bin) {
   const src = join(root, 'pkgsrc');
   mkdirSync(join(src, 'package', 'bin'), { recursive: true });
-  exe(join(src, 'package', 'bin', 'browse'), fakeBrowse(PIN));
-  writeFileSync(join(src, 'package', 'package.json'), JSON.stringify({ name: '@opencode/browse-linux-x64', version: PIN }));
+  exe(join(src, 'package', 'bin', 'browse'), fakeBrowse(WANT));
+  writeFileSync(join(src, 'package', 'package.json'), JSON.stringify({ name: '@opencode/browse-linux-x64', version: WANT }));
   const tgz = join(root, 'pkg.tgz');
   const r = spawnSync(real('tar'), ['-czf', tgz, '-C', src, 'package'], { env: { PATH: bin } });
   assert.equal(r.status, 0, r.stderr?.toString());
@@ -100,7 +100,7 @@ function makeTarball(root, bin) {
 
 /** Minified, like the registry's version document. */
 function metaJson(target, { integrity, tarball }) {
-  return JSON.stringify({ name: `@opencode/browse-${target}`, version: PIN, dist: { integrity, shasum: '0'.repeat(40), tarball, fileCount: 2 } });
+  return JSON.stringify({ name: `@opencode/browse-${target}`, version: WANT, dist: { integrity, shasum: '0'.repeat(40), tarball, fileCount: 2 } });
 }
 
 /** Fake curl: the metadata URL and the tarball URL map to local files; anything else is 404. */
@@ -147,10 +147,10 @@ chmod 755 "$HOME/.local/bin/browse"
 }
 
 /**
- * One whole SETUP_SCRIPT run, as exec.js runs it (`sh -s -- <browse> <pin>`
+ * One whole SETUP_SCRIPT run, as exec.js runs it (`sh -s -- <browse> <want>`
  * with the script on stdin), in a throwaway HOME, under `shell`.
  */
-function runSetupIn({ shell, os = 'Linux', arch = 'x86_64', libc = 'glibc', omit = [], npm = false, pin = PIN, browsePath = '$HOME/.local/bin/browse', meta, preinstall, curlExit } = {}) {
+function runSetupIn({ shell, os = 'Linux', arch = 'x86_64', libc = 'glibc', omit = [], npm = false, want = WANT, browsePath = '$HOME/.local/bin/browse', meta, preinstall, curlExit } = {}) {
   const root = tmpRoot('bb-setup-');
   const home = join(root, 'home');
   const tmp = join(root, 'tmp');
@@ -167,7 +167,7 @@ function runSetupIn({ shell, os = 'Linux', arch = 'x86_64', libc = 'glibc', omit
   const sentinel = npm ? fakeNpm(bin, root, pkg.browse) : join(root, 'npm-called');
   if (preinstall) preinstall(home);
   assert.ok(SHELLS.includes(shell), `runSetup needs a shell, got ${shell}`);
-  const r = spawnSync(shell, ['-s', '--', browsePath, pin], {
+  const r = spawnSync(shell, ['-s', '--', browsePath, want], {
     input: SETUP_SCRIPT,
     env: { HOME: home, PATH: bin, TMPDIR: tmp },
     encoding: 'utf8',
@@ -329,7 +329,7 @@ for (const shell of SHELLS) {
     assert.equal(r.parsed.steps.install, 'ok');
     assert.equal(r.parsed.installVia, 'native');
     assert.equal(r.parsed.installSha512, r.pkg.hex, 'the marker carries the hash computed from the local tarball');
-    assert.deepEqual(verifySetup(r.parsed, { version: PIN }), []);
+    assert.deepEqual(verifySetup(r.parsed, { version: WANT }), []);
     assert.equal(readFileSync(r.installed, 'utf8'), r.pkg.browse);
     assert.equal(statSync(r.installed).mode & 0o777, 0o755);
     assert.equal(existsSync(`${r.installed}.new`), false);
@@ -350,7 +350,7 @@ for (const shell of SHELLS) {
     assert.equal(existsSync(`${r.installed}.new`), false);
     assert.equal(r.npmCalled, null, 'a native failure never falls through to npm');
     assert.equal(r.parsed.installSha512, null);
-    assert.match(verifySetup(r.parsed, { version: PIN }).join('\n'), /step install: fail/);
+    assert.match(verifySetup(r.parsed, { version: WANT }).join('\n'), /step install: fail/);
   });
 
   test(`setup script (${shell}): a tarball URL outside registry.npmjs.org/@opencode/ is refused before it is fetched`, () => {
@@ -363,7 +363,7 @@ for (const shell of SHELLS) {
   });
 
   test(`setup script (${shell}): a version the registry does not have exits 4 with the HTTP status`, () => {
-    const r = runSetup({ pin: '0.1.99' });
+    const r = runSetup({ want: '0.1.99' });
     assert.equal(r.status, 4, r.stdout + r.stderr);
     assert.match(r.lastLine, /registry answered HTTP 404 for @opencode\/browse-linux-x64@0\.1\.99/);
     assert.equal(existsSync(r.installed), false);
@@ -394,9 +394,9 @@ for (const shell of SHELLS) {
   test(`setup script (${shell}): npm only on a non-Linux remote; without npm there, and on an unsupported Linux arch, exit 6`, () => {
     const mac = runSetup({ os: 'Darwin', arch: 'arm64', npm: true });
     assert.equal(mac.status, 0, mac.stdout + mac.stderr);
-    assert.equal(mac.npmCalled, `i -g --prefix ${mac.home}/.local @opencode/browse@${PIN}`);
+    assert.equal(mac.npmCalled, `i -g --prefix ${mac.home}/.local @opencode/browse@${WANT}`);
     assert.equal(mac.parsed.installVia, 'npm');
-    assert.deepEqual(verifySetup(mac.parsed, { version: PIN }), [], 'npm checks the registry integrity itself');
+    assert.deepEqual(verifySetup(mac.parsed, { version: WANT }), [], 'npm checks the registry integrity itself');
     assert.deepEqual(mac.requests, []);
 
     const macNoNpm = runSetup({ os: 'Darwin', arch: 'arm64' });
@@ -409,7 +409,7 @@ for (const shell of SHELLS) {
     assert.match(arm32.lastLine, /^unsupported platform Linux\/armv7l;/);
   });
 
-  test(`setup script (${shell}): the install renames over an old npm launcher symlink; at the pin it skips; outside ~/.local it exits 5`, () => {
+  test(`setup script (${shell}): the install renames over an old npm launcher symlink; at the wanted version it skips; outside ~/.local it exits 5`, () => {
     let launcher;
     const r = runSetup({
       preinstall(home) {
@@ -429,17 +429,32 @@ for (const shell of SHELLS) {
     const skip = runSetup({
       preinstall(home) {
         mkdirSync(join(home, '.local', 'bin'), { recursive: true });
-        exe(join(home, '.local', 'bin', 'browse'), fakeBrowse(PIN));
+        exe(join(home, '.local', 'bin', 'browse'), fakeBrowse(WANT));
       },
     });
     assert.equal(skip.status, 0);
     assert.equal(skip.parsed.steps.install, 'skip');
     assert.deepEqual(skip.requests, []);
-    assert.deepEqual(verifySetup(skip.parsed, { version: PIN }), []);
+    assert.deepEqual(verifySetup(skip.parsed, { version: WANT }), []);
 
-    const elsewhere = runSetup({ browsePath: '/opt/browse/bin/browse' });
-    assert.equal(elsewhere.status, 5);
-    assert.deepEqual(elsewhere.requests, []);
+    const missing = runSetup({ browsePath: '/opt/browse/bin/browse' });
+    assert.equal(missing.status, 5, 'nothing is installed outside ~/.local');
+    assert.deepEqual(missing.requests, []);
+  });
+
+  test(`setup script (${shell}): a browse at the user's own path is used at whatever version it is; only Set Up Host accepts that (BBR-113)`, () => {
+    const own = runSetup({
+      browsePath: '$HOME/own/browse',
+      preinstall(home) {
+        mkdirSync(join(home, 'own'));
+        exe(join(home, 'own', 'browse'), fakeBrowse('0.1.3'));
+      },
+    });
+    assert.equal(own.status, 0, own.stdout + own.stderr);
+    assert.deepEqual([own.parsed.steps.install, own.parsed.version, own.requests], ['external', '0.1.3', []]);
+    assert.deepEqual(verifySetup(own.parsed, { version: WANT, allowExternal: true }), []);
+    const upgrade = verifySetup(own.parsed, { version: WANT });
+    assert.ok(upgrade.some((p) => /does not install to/.test(p)) && upgrade.includes(`browse version is 0.1.3, expected ${WANT}`), upgrade.join('; '));
   });
 
   // BBR-68: dash runs no EXIT trap when a signal kills the script, so the script
@@ -458,7 +473,7 @@ for (const shell of SHELLS) {
     t.after(() => {
       try { process.kill(Number(readFileSync(curlPid, 'utf8').trim()), 'SIGKILL'); } catch { /* already gone, or never started */ }
     });
-    const child = spawn(shell, ['-s', '--', '$HOME/.local/bin/browse', PIN], {
+    const child = spawn(shell, ['-s', '--', '$HOME/.local/bin/browse', WANT], {
       env: { HOME: home, PATH: bin, TMPDIR: tmp },
       stdio: ['pipe', 'ignore', 'ignore'],
     });
@@ -492,6 +507,6 @@ for (const shell of SHELLS) {
     // dash's echo turns "\n" into a newline; the failure and version lines use printf '%s\n'.
     const r = runSetup({ browsePath: String.raw`/opt/a\nb\cbrowse` });
     assert.equal(r.status, 5);
-    assert.equal(r.lastLine, String.raw`browse  at /opt/a\nb\cbrowse is not 0.1.4 and is not the ~/.local install this app manages`);
+    assert.equal(r.lastLine, String.raw`no working browse at /opt/a\nb\cbrowse, and this app installs only at ~/.local/bin/browse`);
   });
 }

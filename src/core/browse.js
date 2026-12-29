@@ -1,5 +1,5 @@
 /**
- * Everything the app knows about the browse CLI (measured against 0.1.3, 0.1.4 and 0.1.5):
+ * Everything the app knows about the browse CLI (measured against 0.1.3, 0.1.4, 0.1.5 and 0.5.3):
  * `status --json`, `pair --wait-seconds N`, `update --mode off`,
  * `set hostname 127.0.0.1`, `restart`, `version`.
  */
@@ -101,7 +101,8 @@ bb_json_str() {
  *
  * Exit codes: 0 ran to the end (verify the markers), 3 a tool the install
  * needs is missing, 4 the install failed (registry, download, checksum,
- * unpack, npm), 5 browsePath is not the ~/.local install this app manages,
+ * unpack, npm), 5 no browse runs at a browsePath outside the ~/.local install
+ * this app manages (one that does run is taken as it is: `step install external`),
  * 6 no supported install route for this platform. In the install branch,
  * every command that could read stdin is fed /dev/null: stdin is this script.
  * Each curl attempt is capped (--max-time) and retried at most twice, so the
@@ -109,33 +110,34 @@ bb_json_str() {
  * controller's 300 s setup timeout.
  */
 export const SETUP_SCRIPT = String.raw`set -u
-BROWSE="$1"; PIN="$2"; MARK='${MARK}'
+BROWSE="$1"; WANT="$2"; MARK='${MARK}'
 case "$BROWSE" in '$HOME/'*) BROWSE="$HOME/${'$'}{BROWSE#\$HOME/}";; '~/'*) BROWSE="$HOME/${'$'}{BROWSE#\~/}";; esac
 step() { echo "$MARK step $1 $2"; }
 fail() { step install fail; printf '%s\n' "$1"; exit "$2"; }
 ${INSTALL_FUNCS}
 have=""
 [ -x "$BROWSE" ] && have="$("$BROWSE" version 2>/dev/null </dev/null || true)"
-if [ "$have" != "$PIN" ]; then
-  case "$BROWSE" in
-    "$HOME/.local/bin/browse") ;;
-    *) fail "browse $have at $BROWSE is not $PIN and is not the ~/.local install this app manages" 5 ;;
-  esac
+managed=no
+[ "$BROWSE" = "$HOME/.local/bin/browse" ] && managed=yes
+if [ "$managed" = no ]; then
+  [ -n "$have" ] || fail "no working browse at $BROWSE, and this app installs only at ~/.local/bin/browse" 5
+  step install external
+elif [ "$have" != "$WANT" ]; then
   target=$(bb_target); tcode=$?
   if [ "$tcode" = 0 ]; then
-    missing=$(bb_need_tools) || fail "cannot install browse $PIN: missing$missing" 3
+    missing=$(bb_need_tools) || fail "cannot install browse $WANT: missing$missing" 3
     tmp=$(mktemp -d) || fail "mktemp -d failed" 4
     trap 'rm -rf "$tmp"' EXIT
     trap 'exit 1' HUP INT TERM
     pkg="@opencode/browse-$target"
-    code=$(curl -sS --connect-timeout 15 --max-time 20 --retry 2 -o "$tmp/meta.json" -w '%{http_code}' "https://registry.npmjs.org/@opencode%2fbrowse-$target/$PIN" </dev/null); crc=$?
+    code=$(curl -sS --connect-timeout 15 --max-time 20 --retry 2 -o "$tmp/meta.json" -w '%{http_code}' "https://registry.npmjs.org/@opencode%2fbrowse-$target/$WANT" </dev/null); crc=$?
     case "$code" in
       ''|000) fail "could not reach registry.npmjs.org from this host (curl exit $crc); check its DNS and outbound HTTPS" 4 ;;
     esac
-    [ "$code" = 200 ] || fail "registry answered HTTP $code for $pkg@$PIN" 4
-    integrity=$(bb_json_str integrity "$tmp/meta.json") || fail "registry metadata for $pkg@$PIN has no single dist.integrity" 4
-    tarball=$(bb_json_str tarball "$tmp/meta.json") || fail "registry metadata for $pkg@$PIN has no single dist.tarball" 4
-    want=$(bb_integrity_hex "$integrity") || fail "registry integrity for $pkg@$PIN is not a sha512: $integrity" 4
+    [ "$code" = 200 ] || fail "registry answered HTTP $code for $pkg@$WANT" 4
+    integrity=$(bb_json_str integrity "$tmp/meta.json") || fail "registry metadata for $pkg@$WANT has no single dist.integrity" 4
+    tarball=$(bb_json_str tarball "$tmp/meta.json") || fail "registry metadata for $pkg@$WANT has no single dist.tarball" 4
+    want=$(bb_integrity_hex "$integrity") || fail "registry integrity for $pkg@$WANT is not a sha512: $integrity" 4
     bb_tarball_ok "$tarball" || fail "refusing tarball URL outside ${TARBALL_PREFIX}: $tarball" 4
     curl -fsSL --connect-timeout 15 --max-time 60 --retry 2 -o "$tmp/pkg.tgz" "$tarball" </dev/null >&2 || fail "download failed: $tarball" 4
     got=$(bb_sha512 "$tmp/pkg.tgz")
@@ -150,7 +152,7 @@ if [ "$have" != "$PIN" ]; then
     echo "$MARK install-via native"
     echo "$MARK install-sha512 $got"
   elif [ "$tcode" = 1 ] && command -v npm >/dev/null 2>&1; then
-    npm i -g --prefix "$HOME/.local" "@opencode/browse@$PIN" </dev/null >&2 || fail "npm install of @opencode/browse@$PIN failed" 4
+    npm i -g --prefix "$HOME/.local" "@opencode/browse@$WANT" </dev/null >&2 || fail "npm install of @opencode/browse@$WANT failed" 4
     step install ok
     echo "$MARK install-via npm"
   else
@@ -223,11 +225,16 @@ function listenHost(addr) {
 /**
  * Check a setup result at the receiver. Returns the problems found; an empty
  * list is the only "ok". Anything that could not be measured is a problem.
+ * `allowExternal` (Set Up Host): a browse at a path this app does not manage is
+ * fine at whatever version it reports. An Upgrade or Roll back never is, since
+ * nothing was installed.
  */
-export function verifySetup(parsed, { version, relayPort = null }) {
+export function verifySetup(parsed, { version, relayPort = null, allowExternal = false }) {
   const problems = [];
   const install = parsed.steps.install;
-  if (install !== 'ok' && install !== 'skip') problems.push(`step install: ${install ?? 'did not run'}`);
+  const external = install === 'external';
+  if (external && !allowExternal) problems.push('browse is at a path this app does not install to; change it there yourself');
+  else if (!external && install !== 'ok' && install !== 'skip') problems.push(`step install: ${install ?? 'did not run'}`);
   // BBR-54: a native install must report the SHA-512 it checked. npm (non-Linux
   // only) checks the same registry integrity itself and reports no hash.
   if (install === 'ok' && parsed.installVia !== 'npm' && !/^[0-9a-f]{128}$/.test(parsed.installSha512 ?? '')) {
@@ -236,7 +243,9 @@ export function verifySetup(parsed, { version, relayPort = null }) {
   for (const step of ['autoupdate', 'hostname', 'restart']) {
     if (parsed.steps[step] !== 'ok') problems.push(`step ${step}: ${parsed.steps[step] ?? 'did not run'}`);
   }
-  if (parsed.version !== version) problems.push(`browse version is ${parsed.version ?? 'unknown'}, expected ${version}`);
+  if (external && allowExternal) {
+    if (!parsed.version) problems.push('browse version is unknown');
+  } else if (parsed.version !== version) problems.push(`browse version is ${parsed.version ?? 'unknown'}, expected ${version}`);
   const s = parsed.status;
   if (!s) {
     problems.push('browse status --json returned nothing parseable');

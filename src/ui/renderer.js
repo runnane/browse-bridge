@@ -412,13 +412,12 @@ let browseChecking = false;
 
 function renderBrowse(s) {
   const v = browseView(s, state?.browse);
-  $('browseWant').textContent = v.version;
   $('browseUpstream').textContent = v.upstream || '—';
   $('btnCheckBrowse').disabled = !v.canCheck || browseChecking;
   $('btnUpgradeBrowse').hidden = !v.upgrade;
   if (v.upgrade) {
     $('btnUpgradeBrowse').textContent = v.upgrade.text;
-    $('btnUpgradeBrowse').title = `Install it on ${hostTitle(s)} only (${v.upgrade.note}), then check the version, auto-update off, loopback only and that the browser reconnects`;
+    $('btnUpgradeBrowse').title = `Install it on ${hostTitle(s)} only, then check the version, auto-update off, loopback only and that the browser reconnects`;
     $('btnUpgradeBrowse').disabled = !v.upgrade.enabled;
   }
   $('btnRollbackBrowse').hidden = !v.rollback;
@@ -776,7 +775,7 @@ $('btnTest').onclick = async () => {
   showTest('info', `Logging in to ${parsed.fields.host}…`);
   let view;
   try {
-    view = testResultView(await bridge.testConnection({ ...parsed.fields, hostId: form.adding ? null : form.id }));
+    view = testResultView(await bridge.testConnection(parsed.fields));
   } catch (err) {
     view = { kind: 'bad', text: cleanError(err.message) };
   }
@@ -878,8 +877,6 @@ function setGeneralDirty(dirty) {
 function renderGeneral() {
   const v = generalView(state?.app);
   if (!v) return;
-  $('gBrowseVersion').textContent = v.browseVersion;
-  $('gPinNote').textContent = v.pinNote;
   $('gConfigPath').textContent = v.configPath;
   if (!generalDirty && document.activeElement !== $('fPoll')) $('fPoll').value = v.pollSeconds;
   // The box follows config.json, except while its own save is on the way.
@@ -1020,7 +1017,6 @@ function fillAbout(info) {
   $('aboutVersion').textContent = info.version;
   $('aboutDescription').textContent = info.description;
   $('aboutLicense').textContent = `${info.license} License`;
-  $('helpBrowseVersion').textContent = info.browseVersion;
   if (info.icon) $('aboutIcon').src = info.icon;
   for (const l of info.links) for (const b of document.querySelectorAll(`[data-link="${l.key}"]`)) b.title = l.url;
 }

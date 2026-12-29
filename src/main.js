@@ -2,7 +2,7 @@ import { app, BrowserWindow, Menu, Notification, Tray, clipboard, ipcMain, nativ
 import os from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ConfigStore, PINNED_BROWSE_VERSION, TESTED_BROWSE_VERSIONS, normalizeAppConfig, pairingAddress } from './core/config.js';
+import { ConfigStore, normalizeAppConfig, pairingAddress } from './core/config.js';
 import { BROWSE_CHECK_INTERVAL_MS, browseUpstreamSummary, checkLatestBrowse, compareVersions, isStableVersion } from './core/browseversion.js';
 import { buildDiagnostics } from './core/diagnostics.js';
 import { Logger } from './core/log.js';
@@ -16,7 +16,7 @@ import { HostNotifier, TrayRenderer, coalesce, trayView } from './core/tray.js';
 import { readVersion } from './core/version.js';
 import { aboutInfo, isStoreUrl, linkUrl } from './core/about.js';
 import { readSshAliases } from './core/sshconfig.js';
-import { testConnection, expectedBrowseVersion } from './core/sshtest.js';
+import { testConnection } from './core/sshtest.js';
 import { UPDATE_CHECK_INTERVAL_MS, checkForUpdate, performUpdate, updateSummary } from './core/updater.js';
 import { E2E_QUIT_ENV, FEED_ENV, PackagedUpdates, UPDATER_LOAD_FAILED, loadAutoUpdater } from './core/appupdate.js';
 import { iconPng, trayIconPng } from './icons.js';
@@ -185,7 +185,7 @@ function openConfig() {
  */
 function appState() {
   const app = hosts.config
-    ? { pollSeconds: hosts.config.pollSeconds, browseVersion: hosts.config.browseVersion, checkUpdates: hosts.config.checkUpdates, configPath: store.path }
+    ? { pollSeconds: hosts.config.pollSeconds, checkUpdates: hosts.config.checkUpdates, configPath: store.path }
     : null;
   return { ...hosts.snapshot(), configFailure: store.failure, app, update: updateSummary(updateState()), browse: browseSummary() };
 }
@@ -193,7 +193,7 @@ function appState() {
 // ---------- the newest browse upstream (BBR-41; the decisions are in core/browseversion.js) ----------
 
 function browseSummary() {
-  return browseUpstreamSummary(browseUpstream, { pin: hosts?.config?.browseVersion ?? PINNED_BROWSE_VERSION, tested: TESTED_BROWSE_VERSIONS });
+  return browseUpstreamSummary(browseUpstream);
 }
 
 /**
@@ -228,7 +228,7 @@ async function runBrowseCheck() {
   try {
     const result = await checkLatestBrowse();
     if (browseUpstream.enabled) browseUpstream.result = result;
-    if (result.status === 'ok') logger.info('browse', `newest stable browse on the npm registry: ${result.latest}${browseSummary().line ? ` (${browseSummary().line})` : ''}`);
+    if (result.status === 'ok') logger.info('browse', `newest stable browse on the npm registry: ${result.latest}`);
     else logger.warn('browse', `could not check for a newer browse: ${result.reason}`);
   } catch (err) {
     report(err);
@@ -237,14 +237,28 @@ async function runBrowseCheck() {
   }
 }
 
-/** Upgrade: the version is the one main's own check found, never one the page names. Roll back: the pin. */
+/**
+ * Set Up Host (BBR-113): the newest stable browse is read from the registry at
+ * the click, whatever Check for updates says, since the click asks for it.
+ */
+async function setupHost(id) {
+  const res = await hosts.setup(id, async () => {
+    const result = await checkLatestBrowse();
+    if (browseUpstream.enabled) browseUpstream.result = result;
+    return result;
+  }, (cfg) => store.save(cfg));
+  trayChanged();
+  return res;
+}
+
+/** Upgrade: the version is the one main's own check found, never one the page names. Roll back: the version the host ran before. */
 async function changeBrowse(id, upgrade) {
   let version = null;
   if (upgrade) {
     version = browseSummary().latest;
     if (!isStableVersion(version)) throw new Error('No newer browse is known yet: check for one first.');
-    const current = hosts.controller(id).cfg.browseVersion;
-    if (compareVersions(version, current) !== 1) throw new Error(`browse ${version} is not newer than ${current}, which this host already runs.`);
+    const current = hosts.controller(id).status?.relayVersion;
+    if (current && compareVersions(version, current) !== 1) throw new Error(`browse ${version} is not newer than ${current}, which this host already runs.`);
   }
   const res = await hosts.changeBrowse(id, version, (cfg) => store.save(cfg));
   trayChanged();
@@ -427,7 +441,7 @@ async function smokeSteps(outPrefix, errors, progress) {
   await new Promise((r) => win.webContents.once('did-finish-load', r));
   if (process.env.BB_SMOKE_PAIR) {
     progress('pair');
-    await ctl().setupRemote();
+    await ctl().setupRemote(process.env.BB_SMOKE_BROWSE); // the version the smoke's own browse binary reports
     await ctl().pair();
   }
   await new Promise((r) => setTimeout(r, 2500));
@@ -550,7 +564,6 @@ function copyDiagnostics(hideHostNames) {
       os: `${process.platform} ${os.release()}`,
       session: process.env.XDG_SESSION_TYPE || '',
     },
-    pinned: PINNED_BROWSE_VERSION,
     hosts: hosts.snapshot().hosts,
     log: logger.ring,
     hideHostNames: hideHostNames !== false,
@@ -576,7 +589,7 @@ function runTrayAction(action, hostId, show, menuItem) {
   if (Object.hasOwn(APP_ACTIONS, action)) return APP_ACTIONS[action](menuItem, hostId);
   if (show) showWindow({ id: hostId, tab: 'status' });
   // The host may have been removed while the menu was open (throws), or be busy (rejects): log, never fall back.
-  Promise.resolve().then(() => runHostAction(hosts, action, hostId)).catch(report);
+  Promise.resolve().then(() => (action === 'setup' ? setupHost(hostId) : runHostAction(hosts, action, hostId))).catch(report);
 }
 
 function report(err) {
@@ -691,6 +704,7 @@ function registerIpc() {
   for (const action of Object.keys(HOST_ACTIONS)) {
     ipcMain.handle(action, (_e, id, arg) => runHostAction(hosts, action, id, arg));
   }
+  ipcMain.handle('setup', (_e, id) => setupHost(id));
   ipcMain.handle('copyDiagnostics', (_e, hideHostNames) => copyDiagnostics(hideHostNames));
   ipcMain.handle('copy', (_e, text) => clipboard.writeText(String(text)));
   ipcMain.handle('openLogFile', () => shell.openPath(paths().log));
@@ -722,7 +736,7 @@ function registerIpc() {
     return updateSummary(updateState());
   });
   // BBR-41: check the npm registry for a newer browse now; Upgrade (to the version that check found) or Roll back
-  // (to the pin) one host. The page names only the host, never a version.
+  // (to what it ran before) one host. The page names only the host, never a version.
   ipcMain.handle('checkBrowse', async () => {
     await runBrowseCheck();
     return browseSummary();
@@ -754,8 +768,7 @@ function registerIpc() {
       sshOptions: Array.isArray(raw?.sshOptions) ? raw.sshOptions.map(String) : [],
       remoteBrowse: raw?.remoteBrowse ? String(raw.remoteBrowse) : undefined,
     };
-    // BBR-62: the page names only a host id (null for Add Host); the version comes from the stored host.
-    const result = await testConnection(fields, expectedBrowseVersion(hosts.config, raw?.hostId, PINNED_BROWSE_VERSION));
+    const result = await testConnection(fields);
     // Outcomes only: an unsaved destination is no configured host, so Copy Diagnostics could not hide it.
     logger.info('test', `test connection: ${result.steps.map((s) => `${s.name} ${s.kind ?? s.level}`).join(', ')}`);
     return result;

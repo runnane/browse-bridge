@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PINNED_BROWSE_VERSION, hostConfig, loadConfig, normalizeAppConfig, pairingAddress, saveConfig, suggestHostId } from '../src/core/config.js';
+import { hostConfig, loadConfig, normalizeAppConfig, pairingAddress, saveConfig, suggestHostId } from '../src/core/config.js';
 import { Logger } from '../src/core/log.js';
 import { probePort } from '../src/core/proxy.js';
 import { HOST_ACTIONS, HostManager, aggregateState, runHostAction } from '../src/core/hosts.js';
@@ -22,7 +22,7 @@ test('config: a single-host config.json from an earlier release loads as a one-h
   writeFileSync(path, legacy);
   const app = loadConfig(path);
   assert.equal(app.pollSeconds, 5);
-  assert.equal(app.browseVersion, '0.1.2');
+  assert.equal('browseVersion' in app, false, 'an old pin is dropped (BBR-113)');
   // A stored localPort is dropped (BBR-21): the extension must dial the relay's own port.
   assert.deepEqual(app.hosts, [{
     id: 'host-1', name: '', host: 'jon@dev004', transport: 'ssh', localAddress: '127.0.0.1', innerPort: 19989,
@@ -32,15 +32,15 @@ test('config: a single-host config.json from an earlier release loads as a one-h
   // What the controller is handed: the pairing port is the relay port.
   const flat = hostConfig(app, 'host-1');
   assert.deepEqual(
-    [flat.host, flat.transport, flat.localAddress, flat.localPort, flat.innerPort, flat.remotePort, flat.pollSeconds, flat.browseVersion, flat.autoConnect],
-    ['jon@dev004', 'ssh', '127.0.0.1', 29988, 19989, 29988, 5, '0.1.2', false],
+    [flat.host, flat.transport, flat.localAddress, flat.localPort, flat.innerPort, flat.remotePort, flat.pollSeconds, flat.autoConnect],
+    ['jon@dev004', 'ssh', '127.0.0.1', 29988, 19989, 29988, 5, false],
   );
   assert.equal(pairingAddress(flat), 'localhost:29988');
   assert.equal(readFileSync(path, 'utf8'), legacy, 'loading never rewrites the file');
   // The first save writes the list shape, still only non-defaults, and no localPort.
   saveConfig(path, app);
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {
-    pollSeconds: 5, browseVersion: '0.1.2',
+    pollSeconds: 5,
     hosts: [{ id: 'host-1', host: 'jon@dev004', remotePort: 29988, sshOptions: ['IdentityFile=/k'], autoConnect: false }],
   });
   assert.deepEqual(loadConfig(path), app, 'and loads back identically');
@@ -485,12 +485,10 @@ test('hosts: a new poll interval from General is saved and reaches every control
   const [a, b] = [mgr.get('dev004'), mgr.get('dev005')];
   calls.length = 0;
 
-  // browseVersion is read-only in the window: an ipc caller cannot move the pin through editApp.
-  const res = await mgr.editApp({ pollSeconds: 30, browseVersion: '9.9.9', hosts: [] }, save);
-  assert.deepEqual(res, { pollSeconds: 30, browseVersion: PINNED_BROWSE_VERSION, checkUpdates: true });
+  const res = await mgr.editApp({ pollSeconds: 30, hosts: [] }, save);
+  assert.deepEqual(res, { pollSeconds: 30, checkUpdates: true });
   const stored = JSON.parse(readFileSync(path, 'utf8'));
   assert.equal(stored.pollSeconds, 30);
-  assert.equal('browseVersion' in stored, false, 'the pin is not written');
   assert.deepEqual(stored.hosts.map((h) => h.id), ['dev004', 'dev005'], 'the hosts are kept');
   assert.equal(mgr.get('dev004'), a, 'dev004 keeps its controller');
   assert.equal(mgr.get('dev005'), b, 'dev005 keeps its controller');
@@ -551,7 +549,7 @@ test('hosts: every window action goes to the host it names and to no other; an u
   const results = {};
   for (const action of Object.keys(HOST_ACTIONS)) results[action] = await runHostAction(mgr, action, 'dev005', 'chrome-work');
   assert.deepEqual(calls, [
-    ['dev005', 'connect'], ['dev005', 'disconnect'], ['dev005', 'setupRemote'], ['dev005', 'pair'], ['dev005', 'startRelay'], ['dev005', 'relayLog', 200],
+    ['dev005', 'connect'], ['dev005', 'disconnect'], ['dev005', 'pair'], ['dev005', 'startRelay'], ['dev005', 'relayLog', 200],
     ['dev005', 'unpairBrowser', 'chrome-work'],
   ], 'only Unpair takes the extra argument (the browser id)');
   assert.equal(results.pair.address, '127.0.0.2:19988');
@@ -559,7 +557,7 @@ test('hosts: every window action goes to the host it names and to no other; an u
   assert.throws(() => runHostAction(mgr, 'connect', 'ghost'), /no host with id "ghost"/);
   assert.throws(() => runHostAction(mgr, 'connect', undefined), /no host with id "undefined"/);
   assert.throws(() => runHostAction(mgr, 'constructor', 'dev004'), /no host action "constructor"/);
-  assert.equal(calls.length, 7, 'nothing else was called');
+  assert.equal(calls.length, 6, 'nothing else was called');
 });
 
 test('hosts: a snapshot taken from a change event while apply() is mid-way skips hosts not created yet (BBR-14)', async () => {

@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PINNED_BROWSE_VERSION, TESTED_BROWSE_VERSIONS } from '../src/core/config.js';
 import {
-  BROWSE_DIST_TAGS_URL, browseUpstreamSummary, checkLatestBrowse, compareVersions, isStableVersion, testedText,
+  BROWSE_DIST_TAGS_URL, browseUpstreamSummary, checkLatestBrowse, compareVersions, isStableVersion,
 } from '../src/core/browseversion.js';
 
 // ---------- version comparison ----------
@@ -26,49 +25,17 @@ test('browse versions: only a stable x.y.z is a version; anything else compares 
   assert.equal(compareVersions('0.1.4', undefined), null);
 });
 
-test('browse versions: the pin is one of the versions this release was tested with', () => {
-  assert.ok(TESTED_BROWSE_VERSIONS.includes(PINNED_BROWSE_VERSION));
-  assert.ok(TESTED_BROWSE_VERSIONS.every(isStableVersion));
-  assert.ok(Object.isFrozen(TESTED_BROWSE_VERSIONS));
-});
+// ---------- what the window shows ----------
 
-// ---------- tested versus untested ----------
-
-const TESTED = ['0.1.4', '0.1.5'];
-const ok = (latest) => ({ status: 'ok', latest, checkedAt: '2026-11-21T00:00:00.000Z' });
-
-test('browse upstream: a newer untested version reads "not yet tested", a newer tested one "tested"', () => {
-  assert.equal(testedText('0.1.6', TESTED), 'not yet tested with this app');
-  assert.equal(testedText('0.1.5', TESTED), 'tested with this app');
-
-  const untested = browseUpstreamSummary({ result: ok('0.1.6') }, { pin: '0.1.4', tested: TESTED });
-  assert.equal(untested.line, 'browse 0.1.6 available (not yet tested with this app)');
-  assert.equal(untested.detail, 'browse 0.1.6 available (not yet tested with this app). This app pins 0.1.4.');
-  assert.deepEqual([untested.latest, untested.newer, untested.canCheck], ['0.1.6', true, true]);
-
-  const tested = browseUpstreamSummary({ result: ok('0.1.5') }, { pin: '0.1.4', tested: TESTED });
-  assert.equal(tested.line, 'browse 0.1.5 available (tested with this app)');
-  assert.deepEqual(tested.tested, TESTED, 'the list goes to the window as data');
-});
-
-test('browse upstream: nothing newer than the pin is no notice; a failed or missing check is never "up to date"', () => {
-  const same = browseUpstreamSummary({ result: ok('0.1.4') }, { pin: '0.1.4', tested: TESTED });
-  assert.equal(same.line, null);
-  assert.equal(same.newer, false);
-  assert.match(same.detail, /0\.1\.4, the version this app pins, is the newest stable release/);
-
-  const older = browseUpstreamSummary({ result: ok('0.1.3') }, { pin: '0.1.4', tested: TESTED });
-  assert.equal(older.line, null);
-  assert.match(older.detail, /newest stable browse on the registry is 0\.1\.3; this app pins 0\.1\.4/);
-
-  const failed = browseUpstreamSummary({ result: { status: 'failed', reason: 'the npm registry answered HTTP 503' } }, { pin: '0.1.4', tested: TESTED });
-  assert.deepEqual([failed.line, failed.latest], [null, null]);
-  assert.equal(failed.detail, 'Could not check for a newer browse: the npm registry answered HTTP 503.');
-
-  assert.equal(browseUpstreamSummary({}, { pin: '0.1.4' }).detail, 'Not checked yet.');
-  assert.match(browseUpstreamSummary({ checking: true }, { pin: '0.1.4' }).detail, /Checking the npm registry/);
-  assert.equal(browseUpstreamSummary({ checking: true }, { pin: '0.1.4' }).canCheck, false, 'no second check while one runs');
-  const off = browseUpstreamSummary({ enabled: false, result: ok('0.1.6') }, { pin: '0.1.4' });
+test('browse upstream: names the newest version once known; a failed or missing check never yields one', () => {
+  const known = browseUpstreamSummary({ result: { status: 'ok', latest: '0.5.3' } });
+  assert.deepEqual(known, { detail: 'browse 0.5.3 is the newest stable release.', latest: '0.5.3', canCheck: true, checking: false });
+  const failed = browseUpstreamSummary({ result: { status: 'failed', reason: 'the npm registry answered HTTP 503' } });
+  assert.deepEqual([failed.latest, failed.detail], [null, 'Could not check for a newer browse: the npm registry answered HTTP 503.']);
+  assert.equal(browseUpstreamSummary({}).detail, 'Not checked yet.');
+  assert.match(browseUpstreamSummary({ checking: true }).detail, /Checking the npm registry/);
+  assert.equal(browseUpstreamSummary({ checking: true }).canCheck, false, 'no second check while one runs');
+  const off = browseUpstreamSummary({ enabled: false });
   assert.equal(off.canCheck, false);
   assert.match(off.detail, /off \(General → Check for updates\)/);
 });

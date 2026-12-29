@@ -1,7 +1,7 @@
 /** Test Connection (BBR-46) against a fake exec: every outcome, and the argv it hands ssh. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { testConnection, expectedBrowseVersion, TEST_TIMEOUT_MS } from '../src/core/sshtest.js';
+import { testConnection, TEST_TIMEOUT_MS } from '../src/core/sshtest.js';
 import { SETUP_LABEL } from '../src/core/labels.js';
 
 const ok = (stdout = '') => ({ code: 0, signal: null, stdout, stderr: '', timedOut: false });
@@ -21,10 +21,10 @@ const FIELDS = { host: 'jon@dev004', sshOptions: ['Port=2222'] };
 
 test('test connection: logs in with `true`, then asks the remote browse its version, both BatchMode and bounded', async () => {
   const { exec, calls } = fakeExec(ok(), ok('0.1.4\n'));
-  const r = await testConnection(FIELDS, { browseVersion: '0.1.4', exec });
+  const r = await testConnection(FIELDS, { exec });
   assert.deepEqual([r.ok, r.level], [true, 'ok']);
   assert.deepEqual(r.steps.map((s) => [s.name, s.level]), [['ssh', 'ok'], ['browse', 'ok']]);
-  assert.match(r.steps[1].text, /browse 0\.1\.4 at \$HOME\/\.local\/bin\/browse, the pinned version/);
+  assert.match(r.steps[1].text, /browse 0\.1\.4 at \$HOME\/\.local\/bin\/browse\.$/);
   assert.equal(calls.length, 2);
   for (const c of calls) {
     assert.equal(c.cmd, 'ssh');
@@ -62,9 +62,9 @@ test('test connection: a login that never answers says so, by the timeout it was
 
 test('test connection: browse missing at the default path is a warning that names Set Up Host', async () => {
   const { exec } = fakeExec(ok(), fail(127, 'bash: line 1: /home/user/.local/bin/browse: No such file or directory\n'));
-  const r = await testConnection(FIELDS, { browseVersion: '0.1.4', exec });
+  const r = await testConnection(FIELDS, { exec });
   assert.deepEqual([r.ok, r.level, r.steps[1].kind], [true, 'warn', 'missing']);
-  assert.ok(r.steps[1].text.includes(`then ${SETUP_LABEL} installs 0.1.4`), r.steps[1].text);
+  assert.ok(r.steps[1].text.includes(`then ${SETUP_LABEL} installs the newest one`), r.steps[1].text);
 });
 
 test('test connection: browse missing at a custom path is a failure, since setup installs nothing there', async () => {
@@ -74,11 +74,13 @@ test('test connection: browse missing at a custom path is a failure, since setup
   assert.ok(r.steps[1].text.startsWith(`No browse at /opt/browse. ${SETUP_LABEL} installs only at $HOME/.local/bin/browse`), r.steps[1].text);
 });
 
-test('test connection: another browse version is a warning naming the pin', async () => {
-  const { exec } = fakeExec(ok(), ok('0.1.3\n'));
-  const r = await testConnection(FIELDS, { browseVersion: '0.1.4', exec });
-  assert.deepEqual([r.ok, r.level, r.steps[1].kind], [true, 'warn', 'other-version']);
-  assert.ok(r.steps[1].text.includes(`not the pinned 0.1.4: ${SETUP_LABEL} installs 0.1.4`), r.steps[1].text);
+test('test connection: any browse version is fine (BBR-113); one that prints none is a warning', async () => {
+  for (const v of ['0.1.3', '0.5.2', '0.5.4-dev.567']) {
+    const r = await testConnection(FIELDS, { exec: fakeExec(ok(), ok(`${v}\n`)).exec });
+    assert.deepEqual([r.level, r.steps[1].text], ['ok', `browse ${v} at $HOME/.local/bin/browse.`]);
+  }
+  const r = await testConnection(FIELDS, { exec: fakeExec(ok(), ok('')).exec });
+  assert.deepEqual([r.ok, r.level, r.steps[1].kind], [true, 'warn', 'no-version']);
 });
 
 test('test connection: ssh failing on the second call is classified, not read as "browse missing"', async () => {
@@ -93,35 +95,4 @@ test('test connection: a destination ssh would read as an option is refused befo
   await assert.rejects(testConnection({ host: 'dev004', sshOptions: ['NoEquals'] }, { exec }), /sshOptions must be/);
   await assert.rejects(testConnection({ host: '' }, { exec }), /Enter the SSH host/);
   assert.equal(calls.length, 0);
-});
-
-// BBR-62: the expected version comes from the stored host, never from the page.
-const APP = { browseVersion: '0.1.4', hosts: [{ id: 'own', browseVersion: '0.1.6' }, { id: 'plain' }] };
-
-/** What Test Connection says about a host (hostId) whose remote browse reports `reported`. */
-async function testHost(hostId, reported) {
-  const { exec } = fakeExec(ok(), ok(`${reported}\n`));
-  return testConnection(FIELDS, { ...expectedBrowseVersion(APP, hostId), exec });
-}
-
-test('test connection (BBR-62): an existing host with its own version tests ok at that version', async () => {
-  const r = await testHost('own', '0.1.6');
-  assert.deepEqual([r.ok, r.level], [true, 'ok']);
-  assert.match(r.steps[1].text, /browse 0\.1\.6 at .*, the version this host is set to run\./);
-});
-
-test('test connection (BBR-62): the same host warns when it reports another version, naming its own version', async () => {
-  const r = await testHost('own', '0.1.4');
-  assert.equal(r.level, 'warn');
-  assert.match(r.steps[1].text, /browse 0\.1\.4 at .*, not the version this host is set to run, 0\.1\.6: /);
-});
-
-test('test connection (BBR-62): Add Host (no id, or an id that is not stored) and a host without its own version use the pin', async () => {
-  assert.deepEqual(expectedBrowseVersion(APP, null), { browseVersion: '0.1.4', pinnedBrowseVersion: '0.1.4' });
-  assert.deepEqual(expectedBrowseVersion(APP, 'nope'), { browseVersion: '0.1.4', pinnedBrowseVersion: '0.1.4' });
-  assert.equal(expectedBrowseVersion(APP, 'plain').browseVersion, '0.1.4');
-  const r = await testHost(null, '0.1.6');
-  assert.equal(r.level, 'warn');
-  assert.match(r.steps[1].text, /browse 0\.1\.6 at .*, not the pinned 0\.1\.4: /);
-  assert.equal((await testHost(null, '0.1.4')).level, 'ok');
 });

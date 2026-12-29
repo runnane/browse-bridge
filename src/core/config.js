@@ -2,24 +2,6 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isStableVersion } from './browseversion.js';
 
-/** The browse version this app installs and expects on the remote host. */
-export const PINNED_BROWSE_VERSION = '0.1.5';
-
-/**
- * browse versions this release of the app has been measured against (BBR-41):
- * the proxy's frame decoding and the pairing handshake. A newer upstream
- * version outside this list is offered as "not yet tested with this app".
- * The pin is always one of them; a test holds that.
- */
-export const TESTED_BROWSE_VERSIONS = Object.freeze(['0.1.4', '0.1.5']);
-
-/**
- * Pins earlier releases of this app wrote into config.json as the default.
- * A stored value equal to one of these was never a user choice, so it is
- * dropped on load and the current pin applies.
- */
-const SUPERSEDED_DEFAULT_PINS = ['0.1.3', '0.1.4'];
-
 export const DEFAULTS = Object.freeze({
   /** ssh destination, e.g. "jon@dev004" or an alias from ~/.ssh/config. */
   host: '',
@@ -38,8 +20,6 @@ export const DEFAULTS = Object.freeze({
   remotePort: 19988,
   /** Path of the browse binary on the remote host. A leading $HOME/ or ~/ is expanded remotely. */
   remoteBrowse: '$HOME/.local/bin/browse',
-  /** Version setup installs and the warning state checks against. */
-  browseVersion: PINNED_BROWSE_VERSION,
   /** Connect as soon as the app starts. */
   autoConnect: true,
   /** Seconds between remote status polls. */
@@ -77,7 +57,7 @@ export function pairingAddress(cfg) {
 
 /**
  * Validate and normalise one host's effective (flat) config: a host entry plus
- * the app-wide pollSeconds/browseVersion. Throws with a readable message on
+ * the app-wide pollSeconds. Throws with a readable message on
  * anything that would make an ssh call unsafe or a port bind impossible.
  */
 export function normalizeConfig(raw = {}) {
@@ -114,29 +94,28 @@ export function normalizeConfig(raw = {}) {
   cfg.countActions = cfg.countActions === true;
   cfg.checkUpdates = cfg.checkUpdates !== false;
   cfg.remoteBrowse = String(cfg.remoteBrowse || DEFAULTS.remoteBrowse);
-  cfg.browseVersion = String(cfg.browseVersion || PINNED_BROWSE_VERSION);
   return cfg;
 }
 
 /** Settings that apply to the whole app, not to one host. */
-export const APP_KEYS = Object.freeze(['pollSeconds', 'browseVersion', 'checkUpdates']);
+export const APP_KEYS = Object.freeze(['pollSeconds', 'checkUpdates']);
 
 /**
  * Settings each host entry carries. `id` and `name` have no default; the rest fall back to DEFAULTS,
- * except `browseVersion` (BBR-41): a host carries it only to run another version than the app's pin,
- * and without it the host follows the pin.
+ * except `previousBrowseVersion` (BBR-113): the browse this host ran before its last install, which
+ * Roll back returns to. It is absent when there is nothing to roll back to. A `browseVersion` that an
+ * earlier release stored (its pin, or a host's override) is ignored, and gone at the next save.
  */
-export const HOST_KEYS = Object.freeze(['id', 'name', 'host', 'transport', 'localAddress', 'innerPort', 'remotePort', 'remoteBrowse', 'sshOptions', 'autoConnect', 'countActions', 'browseVersion']);
+export const HOST_KEYS = Object.freeze(['id', 'name', 'host', 'transport', 'localAddress', 'innerPort', 'remotePort', 'remoteBrowse', 'sshOptions', 'autoConnect', 'countActions', 'previousBrowseVersion']);
 
 /**
  * Host settings the window's Settings form may write (saveConfig / addHost ipc). A host's
- * browseVersion is not one: only Upgrade and Roll back move it (withHostBrowseVersion),
- * and each of those verifies the host after the move.
+ * previousBrowseVersion is not one: only an install moves it (withPreviousBrowse).
  */
-const HOST_FORM_KEYS = Object.freeze(HOST_KEYS.filter((k) => k !== 'id' && k !== 'browseVersion'));
+const HOST_FORM_KEYS = Object.freeze(HOST_KEYS.filter((k) => k !== 'id' && k !== 'previousBrowseVersion'));
 
-/** HOST_KEYS a host's flat config is copied back from: everything but the override, which is kept as written. */
-const HOST_FLAT_KEYS = Object.freeze(HOST_KEYS.filter((k) => k !== 'browseVersion'));
+/** HOST_KEYS a host's flat config is copied back from: everything but previousBrowseVersion, which is kept as written. */
+const HOST_FLAT_KEYS = Object.freeze(HOST_KEYS.filter((k) => k !== 'previousBrowseVersion'));
 
 /** A host id goes into log lines and ipc; lower-case only, so it can never look like a pairing code. */
 const HOST_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -191,7 +170,7 @@ function assignIds(entries) {
 /**
  * Validate and normalise the whole app config:
  *
- *   { pollSeconds, browseVersion, hosts: [{ id, name, host, transport, localAddress, innerPort, … }] }
+ *   { pollSeconds, checkUpdates, hosts: [{ id, name, host, transport, localAddress, innerPort, … }] }
  *
  * A config without a `hosts` key is the single-host shape earlier releases
  * wrote (top-level `host`, `localPort`, …): it becomes a one-entry list with
@@ -202,7 +181,6 @@ function assignIds(entries) {
 export function normalizeAppConfig(raw = {}) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('config must be an object');
   let entries;
-  // The single-host shape's top-level browseVersion is the app-wide pin, not a host override.
   if (raw.hosts === undefined) entries = [pick(raw, HOST_FLAT_KEYS)];
   else if (!Array.isArray(raw.hosts)) throw new Error('hosts must be a list');
   else entries = raw.hosts;
@@ -217,17 +195,17 @@ export function normalizeAppConfig(raw = {}) {
     if (!HOST_ID.test(e.id)) throw new Error(`host id ${JSON.stringify(e.id)} must be lower-case letters, digits, "-" or "_" (at most 32)`);
     if (seen.has(e.id)) throw new Error(`two hosts have the id "${e.id}"`);
     seen.add(e.id);
-    const own = isSet(e.browseVersion) ? String(e.browseVersion).trim() : null;
-    if (own !== null && !isStableVersion(own)) {
-      throw new Error(`host "${e.id}": browseVersion must be a stable version such as ${PINNED_BROWSE_VERSION}, got ${JSON.stringify(e.browseVersion)}`);
+    const previous = isSet(e.previousBrowseVersion) ? String(e.previousBrowseVersion).trim() : null;
+    if (previous !== null && !isStableVersion(previous)) {
+      throw new Error(`host "${e.id}": previousBrowseVersion must be a stable version such as 1.2.3, got ${JSON.stringify(e.previousBrowseVersion)}`);
     }
     let flat;
     try {
-      flat = normalizeConfig({ ...e, pollSeconds: app.pollSeconds, browseVersion: app.browseVersion });
+      flat = normalizeConfig({ ...e, pollSeconds: app.pollSeconds });
     } catch (err) {
       throw new Error(`host "${e.id}": ${err.message}`);
     }
-    return { ...pick(flat, HOST_FLAT_KEYS), id: e.id, name: String(e.name ?? '').trim(), ...(own ? { browseVersion: own } : {}) };
+    return { ...pick(flat, HOST_FLAT_KEYS), id: e.id, name: String(e.name ?? '').trim(), ...(previous ? { previousBrowseVersion: previous } : {}) };
   });
 
   // What each host binds on this machine: its pairing address, and its ssh forward on 127.0.0.1.
@@ -245,7 +223,7 @@ export function normalizeAppConfig(raw = {}) {
     }
   }
   // checkUpdates is app-only: hostConfig never passes it, so turning it off or on restarts no tunnel.
-  return { pollSeconds: app.pollSeconds, browseVersion: app.browseVersion, checkUpdates: app.checkUpdates, hosts };
+  return { pollSeconds: app.pollSeconds, checkUpdates: app.checkUpdates, hosts };
 }
 
 /** One host's effective flat config: what Controller, the tunnel and the transport read. */
@@ -253,17 +231,14 @@ export function hostConfig(app, id) {
   const h = app.hosts.find((x) => x.id === id);
   if (!h) throw new Error(`no host with id "${id}"`);
   // checkUpdates is app-wide (BBR-43): a host's config never carries it, so it cannot read as that host's setting.
-  // browseVersion is the host's own when it has one (BBR-41), else the app's pin; pinnedBrowseVersion is always the pin.
-  const { checkUpdates: _app, ...flat } = normalizeConfig({
-    ...h, pollSeconds: app.pollSeconds, browseVersion: h.browseVersion || app.browseVersion, pinnedBrowseVersion: app.browseVersion,
-  });
+  const { checkUpdates: _app, ...flat } = normalizeConfig({ ...h, pollSeconds: app.pollSeconds });
   return flat;
 }
 
 /**
  * The app config with one host's fields replaced (e.g. by the Settings form).
  * Only the form's host fields are taken from `fields` (not the id, and not
- * browseVersion: see withHostBrowseVersion). Not validated here:
+ * previousBrowseVersion: see withPreviousBrowse). Not validated here:
  * saveConfig / normalizeAppConfig do that.
  */
 export function withHostEdits(app, id, fields) {
@@ -273,29 +248,24 @@ export function withHostEdits(app, id, fields) {
 }
 
 /**
- * The app config with one host's browse version set (Upgrade) or cleared
- * (`null`, Roll back: the host follows the app's pin again). A version equal
- * to the pin is stored as no override, so the host keeps following the pin
- * when a later release moves it. Not validated here: normalizeAppConfig
- * refuses anything but a stable x.y.z.
+ * The app config with the version Roll back returns one host to (BBR-113), or
+ * `null` for none. Not validated here: normalizeAppConfig refuses anything but
+ * a stable x.y.z.
  */
-export function withHostBrowseVersion(app, id, version) {
+export function withPreviousBrowse(app, id, version) {
   if (!app.hosts.some((h) => h.id === id)) throw new Error(`no host with id "${id}"`);
-  const own = isSet(version) && version !== app.browseVersion ? version : null;
   return {
     ...app,
     hosts: app.hosts.map((h) => {
       if (h.id !== id) return h;
-      const { browseVersion: _old, ...rest } = h;
-      return own ? { ...rest, browseVersion: own } : rest;
+      const { previousBrowseVersion: _old, ...rest } = h;
+      return isSet(version) ? { ...rest, previousBrowseVersion: version } : rest;
     }),
   };
 }
 
 /**
  * App-wide settings the window may change (BBR-45; checkUpdates, BBR-43).
- * `browseVersion` is not one: the window shows the pin read-only, so no ipc
- * call can move it.
  */
 export const APP_EDITABLE_KEYS = Object.freeze(['pollSeconds', 'checkUpdates']);
 
@@ -347,7 +317,6 @@ export function withHostRemoved(app, id) {
 export function loadConfig(path) {
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8'));
-    if (SUPERSEDED_DEFAULT_PINS.includes(raw.browseVersion)) delete raw.browseVersion;
     return normalizeAppConfig(raw);
   } catch (err) {
     if (err.code === 'ENOENT') return normalizeAppConfig({});
@@ -360,14 +329,14 @@ const differs = (k, v) => JSON.stringify(v) !== JSON.stringify(DEFAULTS[k]);
 /** Validates first and writes nothing on an invalid config. Returns the normalised app config. */
 export function saveConfig(path, cfg) {
   const clean = normalizeAppConfig(cfg);
-  // Persist only what differs from the defaults, so a later default (e.g. a new pin) still applies.
+  // Persist only what differs from the defaults, so a later default still applies.
   // Ports compare with the fixed defaults, not a host's allocated pair, so a stored port never moves.
   const stored = Object.fromEntries(APP_KEYS.filter((k) => differs(k, clean[k])).map((k) => [k, clean[k]]));
   stored.hosts = clean.hosts.map((h) => ({
     id: h.id,
     ...(h.name ? { name: h.name } : {}),
-    // A host's browseVersion is written whenever it has one: it is an override, never a default.
-    ...Object.fromEntries(HOST_KEYS.filter((k) => k !== 'id' && k !== 'name' && (k === 'browseVersion' ? isSet(h[k]) : differs(k, h[k]))).map((k) => [k, h[k]])),
+    // previousBrowseVersion is written whenever a host has one: it has no default.
+    ...Object.fromEntries(HOST_KEYS.filter((k) => k !== 'id' && k !== 'name' && (k === 'previousBrowseVersion' ? isSet(h[k]) : differs(k, h[k]))).map((k) => [k, h[k]])),
   }));
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp`;

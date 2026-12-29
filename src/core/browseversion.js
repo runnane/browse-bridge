@@ -1,9 +1,9 @@
 /**
- * What the app knows about browse versions beyond its pin (BBR-41): how two
- * versions compare, whether one was tested with this release, and the newest
- * stable version on the npm registry. No imports, so the Electron-free core and
- * the window's renderer (through viewmodel.js) read the same rules; the tested
- * list itself lives in config.js beside the pin and is passed in as data.
+ * What the app knows about browse versions (BBR-41, BBR-113): how two versions
+ * compare, and the newest stable version on the npm registry. The app pins
+ * none: Set Up Host installs whatever is newest when it is clicked. No imports,
+ * so the Electron-free core and the window's renderer (through viewmodel.js)
+ * read the same rules.
  *
  * The registry read goes through an injected `fetch` (the global one by
  * default), so no test makes a network call. Nothing here installs anything:
@@ -37,11 +37,6 @@ export function compareVersions(a, b) {
   const y = b.split('.').map(Number);
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
   return 0;
-}
-
-/** "tested with this app" or "not yet tested with this app": the words every place uses. */
-export function testedText(version, tested) {
-  return (tested ?? []).includes(version) ? 'tested with this app' : 'not yet tested with this app';
 }
 
 /**
@@ -78,23 +73,17 @@ export async function checkLatestBrowse({ fetch = globalThis.fetch, timeoutMs = 
 /**
  * What the window shows for the upstream check, from main's state
  *   { enabled, checking, result: checkLatestBrowse's | null }
- * and the app's pin and tested list → { line, detail, latest, newer, tested, canCheck, checking }.
- * `line` is the one notice ("browse 0.1.6 available (not yet tested with this app)"),
- * null when nothing newer than the pin is known. `latest` is the version an
- * Upgrade would install, null when the check did not give one.
+ * → { detail, latest, canCheck, checking }. `latest` is the version an Upgrade
+ * would install, null when the check did not give one.
  */
-export function browseUpstreamSummary(state, { pin, tested = [] }) {
+export function browseUpstreamSummary(state) {
   const { enabled = true, checking = false, result = null } = state ?? {};
   const latest = result?.status === 'ok' ? result.latest : null;
-  const newer = latest !== null && compareVersions(latest, pin) === 1;
-  const line = newer ? `browse ${latest} available (${testedText(latest, tested)})` : null;
   let detail;
   if (!enabled) detail = 'Checking for a newer browse is off (General → Check for updates).';
   else if (checking) detail = 'Checking the npm registry for a newer browse…';
   else if (!result) detail = 'Not checked yet.';
   else if (result.status === 'failed') detail = `Could not check for a newer browse: ${result.reason}.`;
-  else if (newer) detail = `${line}. This app pins ${pin}.`;
-  else if (latest === pin) detail = `browse ${pin}, the version this app pins, is the newest stable release.`;
-  else detail = `The newest stable browse on the registry is ${latest}; this app pins ${pin}.`;
-  return { line, detail, latest, newer, tested: [...tested], pin, canCheck: enabled && !checking, checking };
+  else detail = `browse ${latest} is the newest stable release.`;
+  return { detail, latest, canCheck: enabled && !checking, checking };
 }
