@@ -151,9 +151,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: The app's ssh code against a real sshd
-        run: node scripts/windows-ssh-check.js
-
       - name: Build the setup and portable exes
         run: pnpm run dist:win
 
@@ -163,6 +160,15 @@ jobs:
 
       - name: Run, install, update and uninstall
         run: node scripts/windows-smoke.js dist dist-next "$env:RUNNER_TEMP/smoke"
+
+      # The OpenSSH Server is an optional part of Windows; the runner image may or may not have it.
+      - name: The app's ssh code against a real sshd
+        if: "!cancelled()"
+        run: |
+          if (-not (Test-Path C:\Windows\System32\OpenSSH\sshd.exe)) {
+            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+          }
+          node scripts/windows-ssh-check.js
 
       # Its own file name: both builds' files are downloaded into one directory.
       - name: Checksums

@@ -1,7 +1,8 @@
 // The app's own ssh code against a real sshd on Windows (BBR-116; release.yml's build-windows job):
 // a command, then a forward through TunnelSupervisor that carries data and frees its port on stop.
 // The unit tests run on Linux, so this is what shows Windows' ssh.exe takes the options the app passes.
-// Loopback only, throwaway keys. The sshd is Git for Windows' own, stopped by the pid started here.
+// Loopback only, throwaway keys. The sshd is Windows' own OpenSSH Server, run as this user
+// (it can then log in only this user) and stopped by the pid started here.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -19,8 +20,7 @@ if (process.platform !== 'win32' || !process.env.CI) {
 
 const SSHD_PORT = 39922;
 const INNER_PORT = 39981;
-const git = 'C:\\Program Files\\Git\\usr\\bin';
-const posix = (p) => p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_m, d) => `/${d.toLowerCase()}`);
+const OPENSSH = 'C:\\Windows\\System32\\OpenSSH';
 const slash = (p) => p.replace(/\\/g, '/');
 
 function assert(ok, message) {
@@ -36,17 +36,18 @@ async function main() {
   mkdirSync(join(homedir(), '.ssh'), { recursive: true });
   const dir = mkdtempSync(join(homedir(), 'bb-ssh-'));
   for (const name of ['host', 'user']) {
-    const r = spawnSync('C:\\Windows\\System32\\OpenSSH\\ssh-keygen.exe', ['-q', '-t', 'ed25519', '-N', '', '-f', join(dir, name)], { encoding: 'utf8' });
+    const r = spawnSync(join(OPENSSH, 'ssh-keygen.exe'), ['-q', '-t', 'ed25519', '-N', '', '-f', join(dir, name)], { encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`ssh-keygen: ${r.stderr}`);
   }
   writeFileSync(join(dir, 'authorized_keys'), readFileSync(join(dir, 'user.pub'), 'utf8'));
   writeFileSync(join(dir, 'known_hosts'), `[127.0.0.1]:${SSHD_PORT} ${readFileSync(join(dir, 'host.pub'), 'utf8')}`);
   writeFileSync(join(dir, 'sshd_config'), [
-    `Port ${SSHD_PORT}`, 'ListenAddress 127.0.0.1', `HostKey ${posix(join(dir, 'host'))}`,
-    `AuthorizedKeysFile ${posix(join(dir, 'authorized_keys'))}`, 'StrictModes no', 'PasswordAuthentication no', 'PidFile none', '',
+    `Port ${SSHD_PORT}`, 'ListenAddress 127.0.0.1', `HostKey ${slash(join(dir, 'host'))}`,
+    `AuthorizedKeysFile ${slash(join(dir, 'authorized_keys'))}`, 'StrictModes no', 'PasswordAuthentication no', 'PidFile none', '',
   ].join('\n'));
-  const sshd = spawn(join(git, 'sshd.exe'), ['-D', '-e', '-f', posix(join(dir, 'sshd_config'))], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const sshd = spawn(join(OPENSSH, 'sshd.exe'), ['-D', '-e', '-f', join(dir, 'sshd_config')], { stdio: ['ignore', 'pipe', 'pipe'] });
   let sshdLog = '';
+  sshd.on('error', (err) => { sshdLog += String(err); });
   for (const s of [sshd.stdout, sshd.stderr]) s.on('data', (d) => { sshdLog += d; });
 
   const web = createServer((_req, res) => res.end('through the tunnel'));
