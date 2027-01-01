@@ -5,8 +5,13 @@ allowBuilds:
   electron: true
   electron-winstaller: true
 
-# BBR-78: GHSA-g3hv-75wg-m249 hits minimatch >=7 <11.0.1, pulled in by
-# electron-builder 26.18.1 (no newer stable release). Scoped to the vulnerable
-# range, so the 3.x and 5.x copies are left alone.
+# Advisory fixes that the declared ranges keep out of reach. Each is scoped to
+# the vulnerable range, so other majors are left alone; drop one when the
+# package that pulls it in allows the fixed version itself.
+# - minimatch (BBR-78): electron-builder 26.18.1 declares ^10.2.5;
+#   GHSA-g3hv-75wg-m249 is fixed in 11.0.1.
+# - semver (BBR-119): electron-updater 6.8.11 and electron-builder declare
+#   ~7.7.3; GHSA-rfgr-cjwv-66j6 is fixed in 7.8.6.
 overrides:
   "minimatch@>=7 <11.0.1": ">=11.0.1"
+  "semver@>=7 <7.8.6": "^7.8.6"
