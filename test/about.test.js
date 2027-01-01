@@ -59,6 +59,7 @@ test('extension link: one URL, offered in the pairing dialog (with Copy), in Hel
   const html = page();
   const at = html.indexOf('<dialog id="pairDialog"');
   const pair = html.slice(at, html.indexOf('</dialog>', at));
+  assert.match(pair, /^<dialog id="pairDialog" class="info">/, 'the body scrolls, so Close stays reachable in a small window');
   const firstStep = pair.slice(pair.indexOf('<li>'), pair.indexOf('</li>'));
   assert.match(firstStep, /<button class="link" data-link="extension">/, 'the pairing dialog starts with the install link');
   assert.match(firstStep, /id="btnCopyExtension"/, 'the install step has Copy');

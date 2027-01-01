@@ -180,7 +180,7 @@
   .copyrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; }
   .dlg-buttons { display: flex; justify-content: flex-end; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--frame); }
 
-  /* Help and About (BBR-32): the body scrolls, so Close stays reachable at the minimum window size */
+  /* Help, About and Pair Browser (BBR-32, BBR-118): the body scrolls, so Close stays reachable at the minimum window size */
   dialog.wide { width: min(600px, calc(100vw - 32px)); }
   dialog.info { max-height: calc(100vh - 32px); }
   dialog.info[open] { display: flex; flex-direction: column; }
@@ -430,7 +430,7 @@
     <span class="mono selectable" id="sbVersion" title="Running version: package version + commits since it was set, then the commit"></span>
   </div>
 
-  <dialog id="pairDialog">
+  <dialog id="pairDialog" class="info">
     <div class="dlg-title" id="pairTitle">Pair Browser</div>
     <div class="dlg-body">
       <div class="frame copyrow"><span class="code selectable" id="pairCode"></span><button class="btn" id="btnCopyCode">Copy</button></div>
