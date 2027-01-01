@@ -10,6 +10,10 @@
  * https, the Web Store host, a `detail/` path of plain URL characters, and
  * nothing else — no query, no fragment, no other host.
  */
+
+/** The OpenCode Browse extension's page: what the Pair Browser dialog and Help link to (BBR-118), through LINKS in core/about.js. */
+export const EXTENSION_URL = 'https://chromewebstore.google.com/detail/mfnicocicmmlkpjnaffgihfjhdgjkdjg';
+
 const STORE_URL = /https:\/\/chromewebstore\.google\.com\/detail\/[A-Za-z0-9._~%/-]+/g;
 
 /** True when `url` is exactly a Chrome Web Store detail page, the only outside URL the window may open. */

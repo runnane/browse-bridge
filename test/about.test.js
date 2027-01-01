@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { LINKS, REPO_URL, aboutInfo, isStoreUrl, linkUrl, splitStoreLinks } from '../src/core/about.js';
+import { EXTENSION_URL, LINKS, REPO_URL, aboutInfo, isStoreUrl, linkUrl, splitStoreLinks } from '../src/core/about.js';
 
 test('about: the repository link is the project on GitHub', () => {
   assert.equal(REPO_URL, 'https://github.com/runnane/browse-bridge');
@@ -20,7 +20,9 @@ test('about: only a listed key opens anything — never a URL, an inherited name
 });
 
 test('about: every link is https and the allowlist cannot be extended at run time', () => {
-  for (const [key, { url }] of Object.entries(LINKS)) assert.match(url, /^https:\/\/github\.com\//, key);
+  const { extension, ...rest } = LINKS;
+  assert.equal(isStoreUrl(extension.url), true);
+  for (const [key, { url }] of Object.entries(rest)) assert.match(url, /^https:\/\/github\.com\//, key);
   assert.ok(Object.isFrozen(LINKS));
   assert.throws(() => { 'use strict'; LINKS.evil = { url: 'https://example.invalid/' }; });
   assert.equal(linkUrl('evil'), null);
@@ -49,6 +51,23 @@ test('about: the window offers only link keys main knows, and shows no URL of it
 
 const page = () => readFileSync(new URL('../src/ui/index.html', import.meta.url), 'utf8');
 const helpOf = (html) => html.slice(html.indexOf('<dialog id="helpDialog"'), html.indexOf('</dialog>', html.indexOf('<dialog id="helpDialog"')));
+
+// BBR-118: a user without the extension must be able to get it from the pairing dialog and from Help.
+test('extension link: one URL, offered in the pairing dialog (with Copy), in Help and in the README', () => {
+  assert.equal(EXTENSION_URL, 'https://chromewebstore.google.com/detail/mfnicocicmmlkpjnaffgihfjhdgjkdjg');
+  assert.equal(linkUrl('extension'), EXTENSION_URL);
+  const html = page();
+  const at = html.indexOf('<dialog id="pairDialog"');
+  const pair = html.slice(at, html.indexOf('</dialog>', at));
+  const firstStep = pair.slice(pair.indexOf('<li>'), pair.indexOf('</li>'));
+  assert.match(firstStep, /<button class="link" data-link="extension">/, 'the pairing dialog starts with the install link');
+  assert.match(firstStep, /id="btnCopyExtension"/, 'the install step has Copy');
+  assert.match(helpOf(html), /<button class="link" data-link="extension">/, 'the Help step links the extension');
+  const renderer = readFileSync(new URL('../src/ui/renderer.js', import.meta.url), 'utf8');
+  assert.match(renderer, /\$\('btnCopyExtension'\)\.onclick = \(\) => bridge\.copy\(EXTENSION_URL\);/);
+  assert.doesNotMatch(html + renderer, /mfnicocicmmlkpjnaffgihfjhdgjkdjg/, 'the page takes the URL from the constant');
+  assert.ok(readFileSync(new URL('../README.md', import.meta.url), 'utf8').includes(`(${EXTENSION_URL})`), 'the README links the same page');
+});
 
 test('help: every state the app shows is explained, under the label the app shows it with', async () => {
   const { OVERALL } = await import('../src/core/controller.js');

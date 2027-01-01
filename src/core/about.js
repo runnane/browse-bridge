@@ -6,6 +6,8 @@
  * that went wrong still cannot send the user anywhere this file does not name.
  */
 
+import { EXTENSION_URL } from './storelinks.js';
+
 export const REPO_URL = 'https://github.com/runnane/browse-bridge';
 
 /** key → { label, url }. Frozen: the allowlist is not something a caller can extend. */
@@ -16,6 +18,7 @@ export const LINKS = Object.freeze({
   license: Object.freeze({ label: 'MIT License', url: `${REPO_URL}/blob/main/LICENSE` }),
   browse: Object.freeze({ label: 'browse (by OpenCode)', url: 'https://github.com/anomalyco/browse' }),
   browseIssues: Object.freeze({ label: 'browse’s issue tracker', url: 'https://github.com/anomalyco/browse/issues' }),
+  extension: Object.freeze({ label: 'OpenCode Browse in the Chrome Web Store', url: EXTENSION_URL }),
 });
 
 /** The URL for a link key, or null when the key is not on the list. */
@@ -26,7 +29,7 @@ export function linkUrl(key) {
 
 // BBR-104 / BBR-106: the Web Store URL helpers live in an import-free module
 // because the renderer imports them and cannot load `node:` modules.
-export { isStoreUrl, splitStoreLinks } from './storelinks.js';
+export { EXTENSION_URL, isStoreUrl, splitStoreLinks } from './storelinks.js';
 
 /** Everything the About dialog shows, as plain data; `version` is the running version (core/version.js). */
 export function aboutInfo({ version = '' } = {}) {

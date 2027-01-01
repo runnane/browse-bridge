@@ -436,6 +436,9 @@
       <div class="frame copyrow"><span class="code selectable" id="pairCode"></span><button class="btn" id="btnCopyCode">Copy</button></div>
       <div class="frame copyrow" style="margin-top:6px"><span class="mono selectable" id="pairAddr"></span><button class="btn" id="btnCopyAddr">Copy</button></div>
       <ol>
+        <li>If the browser does not have the extension yet, install <button class="link" data-link="extension">OpenCode Browse from the Chrome Web Store</button>
+          <button class="btn" id="btnCopyExtension" title="Copy the link, to open it in another browser">Copy Link</button>
+          <span class="muted">In Edge, allow extensions from other stores first.</span></li>
         <li>In Edge or Chrome, open <b>Extensions → OpenCode Browse → Options</b>.</li>
         <li>Expand <b>advanced</b> (or click <b>Pair with a code</b>).</li>
         <li>Enter the code and the relay address above, then click <b>Connect</b>.</li>
@@ -478,7 +481,8 @@
           The app never prompts for a password: use key-based ssh (an agent, or <span class="mono">IdentityFile</span> under SSH options).</li>
         <li>Click <b>Set Up Host</b>. It installs the newest stable browse on the remote, turns auto-update off,
           binds the relay to loopback and checks all of it there. Expect a "Host verified" message.</li>
-        <li>Install the <b>OpenCode Browse</b> extension in Edge or Chrome.</li>
+        <li>Install the <b>OpenCode Browse</b> extension in Edge or Chrome, from the <button class="link" data-link="extension">Chrome Web Store</button>
+          (in Edge, allow extensions from other stores first).</li>
         <li>Click <b>Pair Browser…</b> and enter the code and the address it shows in the extension's options
           (<b>advanced</b> or <b>Pair with a code</b>), then click <b>Connect</b> there.</li>
         <li>The host shows <b>Connected</b>. Agents on the remote use it through the <span class="mono">browse</span> MCP server.</li>

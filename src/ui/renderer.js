@@ -5,7 +5,7 @@ import {
   transportText, withHostSnapshot, TEST_LABEL, aliasOptions, aliasWarning, parseTestForm, problemBar, testResultView, updateView,
   browseView, browsersView, unpairText, BROWSERS_NOTE,
 } from './viewmodel.js';
-import { splitStoreLinks } from '../core/storelinks.js';
+import { EXTENSION_URL, splitStoreLinks } from '../core/storelinks.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = ['status', 'traffic', 'log', 'settings'];
@@ -647,6 +647,7 @@ $('btnSetup').onclick = () => act((id) => bridge.setup(id), (r) => (r.ok
   : ['bad', `Setup found problems: ${r.problems.join('; ')}`]));
 $('btnCopyCode').onclick = () => bridge.copy($('pairCode').textContent);
 $('btnCopyAddr').onclick = () => bridge.copy($('pairAddr').textContent);
+$('btnCopyExtension').onclick = () => bridge.copy(EXTENSION_URL);
 const dismissPair = () => { if ($('pairDialog').dataset.code) dismissedPairs.add($('pairDialog').dataset.code); };
 $('btnPairClose').onclick = () => { dismissPair(); $('pairDialog').close(); renderPairing(); };
 $('pairDialog').addEventListener('cancel', dismissPair);
